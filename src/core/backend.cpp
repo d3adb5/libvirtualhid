@@ -210,7 +210,9 @@ namespace lvh::detail {
       return std::make_unique<FakeBackend>(options.fake_backend_virtual_usb);
     }
 
-    return create_platform_backend();
+    auto backend = create_platform_backend();
+    backend->apply_options(options);
+    return backend;
   }
 
 }  // namespace lvh::detail

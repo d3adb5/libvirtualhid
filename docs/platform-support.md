@@ -103,14 +103,17 @@ process exiting, detaches it. Each controller takes one of the eight
 high-speed `vhci_hcd` ports. FreeBSD, Windows and macOS report
 `virtual_usb_unavailable` for this profile.
 
-Load the module at boot and let one dedicated group write its `attach` file.
-Writing `attach` plugs in an arbitrary USB device, so do not grant it to
-`input` or to desktop users:
+Writing vhci_hcd's `attach` file plugs in a USB device, and sysfs files take
+no `uaccess` ACL. Instead, the attach rights go to a group without members,
+and the setgid helper `lvh-vhci-attach` gains that group for callers that
+hold a read-write `/dev/uhid` descriptor, the same users who may already create
+virtual HID gamepads (the active seat user through `uaccess`, or the `input`
+group). Nobody joins a group or logs in again. Load the module at boot and
+create the group (here `vhci`):
 
 ```sh
 echo vhci-hcd | sudo tee /etc/modules-load.d/vhci-hcd.conf
 sudo groupadd --system vhci
-sudo usermod -aG vhci "$USER"
 sudo modprobe vhci-hcd
 ```
 
@@ -118,10 +121,39 @@ sudo modprobe vhci-hcd
 ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="vhci_hcd.*", TEST=="attach", RUN+="/usr/bin/chgrp vhci /sys%p/attach /sys%p/detach", RUN+="/usr/bin/chmod 0220 /sys%p/attach /sys%p/detach"
 ```
 
-The attributes appear only once the driver binds, hence `bind`. Without the
-module or the permission, `BackendCapabilities::supports_virtual_usb` is false
-and creation fails with `ErrorCode::virtual_usb_unavailable`, whose message
-names the cause; it also fails that way when every port is taken.
+The attributes appear only once the driver binds, hence `bind`. CMake builds
+the helper (`LIBVIRTUALHID_BUILD_VHCI_ATTACH_HELPER`, on by default on Linux)
+and installs it to `libexec/libvirtualhid/lvh-vhci-attach` with mode 0755,
+since an unprivileged install step cannot set its group. Packagers set it,
+under any name:
+
+```sh
+sudo chown root:vhci /usr/libexec/libvirtualhid/lvh-vhci-attach
+sudo chmod 2755 /usr/libexec/libvirtualhid/lvh-vhci-attach
+```
+
+Without CMake, compile `src/platform/linux/vhci_attach/main.c` and
+`vhci_attach.c` with any C99 compiler; it needs only libc. Consumers pass its
+path in `RuntimeOptions::vhci_attach_helper`. The library writes `attach`
+itself when it can, so a process already in the group needs no helper, and
+runs the helper otherwise. The helper takes `port devid speed` as arguments,
+the USB/IP stream socket on descriptor 3 and the read-write `/dev/uhid` on
+descriptor 4; it writes only the compiled-in
+`/sys/devices/platform/vhci_hcd.0/attach`, reads no environment, and exits
+with 0, the errno of the write (`EBUSY`: port taken), or 200 (bad arguments),
+201 (no stream socket) or 202 (no read-write `/dev/uhid`). A setgid helper
+does not gain its group under `no_new_privs`, for example a systemd service
+with `NoNewPrivileges=yes`, or on a `nosuid` mount.
+
+This grants slightly more than `uhid`: a virtual USB device can claim any
+device class, such as mass storage or a keyboard, where `uhid` creates HID
+devices only. The user at the seat could plug in such a physical device as
+well, so the helper trusts the same users as `uhid`.
+
+Without the module or a way to attach,
+`BackendCapabilities::supports_virtual_usb` is false and creation fails with
+`ErrorCode::virtual_usb_unavailable`, whose message names the cause; it also
+fails that way when every port is taken or the helper is refused.
 
 `DeviceProfile::linux_phys` becomes the USB serial number, `00` when empty, as
 on the real controller: udev matches it as `ATTR{serial}` on the

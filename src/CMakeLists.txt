@@ -155,3 +155,24 @@ if(LIBVIRTUALHID_INSTALL)
       NAMESPACE libvirtualhid::
       DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/libvirtualhid")
 endif()
+
+# Installed 0755: packagers make it root:<group> 2755, <group> being the one udev lets write vhci_hcd's attach.
+if(LIBVIRTUALHID_BUILD_VHCI_ATTACH_HELPER AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(lvh-vhci-attach
+      "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/vhci_attach/main.c"
+      "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/vhci_attach/vhci_attach.c")
+    set_target_properties(lvh-vhci-attach PROPERTIES
+      C_STANDARD 11
+      C_STANDARD_REQUIRED ON
+      C_EXTENSIONS OFF)
+    target_compile_options(lvh-vhci-attach PRIVATE -Wall -Wextra -Wpedantic)
+    if(LIBVIRTUALHID_WARNINGS_AS_ERRORS)
+        target_compile_options(lvh-vhci-attach PRIVATE -Werror)
+    endif()
+
+    if(LIBVIRTUALHID_INSTALL)
+        install(TARGETS lvh-vhci-attach
+          RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/libvirtualhid"
+          PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    endif()
+endif()

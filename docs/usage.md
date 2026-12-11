@@ -64,6 +64,8 @@ can be customized through `DeviceProfile::name`.
 `ErrorCode::virtual_usb_unavailable` where the host cannot attach one; fall
 back to `profiles::switch_pro()` then. Tests can simulate that host with the
 fake backend by setting `RuntimeOptions::fake_backend_virtual_usb` to `false`.
+On Linux, set `RuntimeOptions::vhci_attach_helper` to the installed
+`lvh-vhci-attach` helper; see [Platform support](platform-support.md).
 
 The API also exposes `Keyboard`, `Mouse`, `Touchscreen`, `Trackpad`, and
 `PenTablet` where supported. `DeviceNode` provides paths for diagnostics or

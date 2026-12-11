@@ -151,6 +151,17 @@ namespace lvh {
      * `vhci-hcd` does. Other backends ignore it.
      */
     bool fake_backend_virtual_usb = true;
+
+    /**
+     * @brief Path of the setgid vhci_hcd attach helper (`lvh-vhci-attach`), or empty for none.
+     *
+     * Linux attaches virtual USB devices by writing vhci_hcd's `attach`
+     * file. When this process may not, the backend runs this helper with
+     * the USB/IP socket and a read-write `/dev/uhid` descriptor, the
+     * helper's proof that the caller may already create virtual HID
+     * devices. See the Linux platform guide for its installation.
+     */
+    std::string vhci_attach_helper;
   };
 
   /**

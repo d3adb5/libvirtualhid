@@ -527,6 +527,13 @@ namespace lvh::detail {
     virtual void set_log_callback(LogCallback /*callback*/) {}
 
     /**
+     * @brief Apply backend settings from the runtime options, before the runtime reads the capabilities.
+     *
+     * @param options Runtime options; the default implementation ignores them.
+     */
+    virtual void apply_options(const RuntimeOptions & /*options*/) {}
+
+    /**
      * @brief Create a backend gamepad device.
      *
      * @param id Runtime-assigned device id.

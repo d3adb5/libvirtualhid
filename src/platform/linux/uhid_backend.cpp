@@ -4111,7 +4111,7 @@ namespace lvh::detail {
        */
       explicit LinuxUhidBackend(switch2_usb::VhciHost vhci = {}):
           vhci_ {std::move(vhci)} {
-        capabilities_.supports_virtual_usb = switch2_usb::attach_writable(vhci_);
+        capabilities_.supports_virtual_usb = switch2_usb::can_attach(vhci_);
 #else
       LinuxUhidBackend() {
 #endif
@@ -4145,6 +4145,11 @@ namespace lvh::detail {
 
       void set_log_callback(LogCallback callback) override {
         log_ = std::move(callback);
+      }
+
+      void apply_options(const RuntimeOptions &options) override {
+        vhci_.helper = options.vhci_attach_helper;
+        capabilities_.supports_virtual_usb = switch2_usb::can_attach(vhci_);
       }
 #endif
 

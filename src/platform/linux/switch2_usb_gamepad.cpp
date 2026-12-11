@@ -26,14 +26,17 @@
 // platform includes
 #include <fcntl.h>
 #include <poll.h>
+#include <spawn.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/timerfd.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 // local includes
 #include "platform/linux/switch2_usb_gamepad.hpp"
 #include "platform/linux/usbip_device.hpp"
+#include "platform/linux/vhci_attach/vhci_attach.h"
 #include "shared/switch2_protocol.hpp"
 
 namespace lvh::detail::switch2_usb {
@@ -114,6 +117,10 @@ namespace lvh::detail::switch2_usb {
       return ports;
     }
 
+    std::string request_text(const AttachRequest &request, int fd) {
+      return std::format("{} {} {} {}", request.port, fd, request.devid, request.speed);
+    }
+
     int write_attach_file(const VhciHost &host, std::string_view request) {
       const auto path = host.controller / "attach";
       const auto fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
@@ -123,6 +130,84 @@ namespace lvh::detail::switch2_usb {
       const auto written = ::write(fd, request.data(), request.size());
       const auto error = written == static_cast<ssize_t>(request.size()) ? 0 : (written < 0 ? errno : EIO);
       ::close(fd);
+      return error;
+    }
+
+    // The helper's exit status: 0, an errno, or a refusal of the request.
+    int helper_error(int status) {
+      if (!WIFEXITED(status)) {
+        return EIO;
+      }
+      const auto code = WEXITSTATUS(status);
+      if (code == LVH_VHCI_ATTACH_EXIT_UHID) {
+        return EACCES;
+      }
+      if (code == LVH_VHCI_ATTACH_EXIT_USAGE || code == LVH_VHCI_ATTACH_EXIT_SOCKET) {
+        return EINVAL;
+      }
+      return code < LVH_VHCI_ATTACH_EXIT_USAGE ? code : EIO;
+    }
+
+    /**
+     * @brief Attach through the setgid helper: socket on fd 3, a read-write /dev/uhid on fd 4.
+     */
+    int run_helper(const VhciHost &host, const AttachRequest &request, int kernel_fd) {
+      const auto uhid = ::open(host.uhid.c_str(), O_RDWR | O_CLOEXEC);
+      if (uhid < 0) {
+        return errno;
+      }
+      // Copies above fd 4: the child's dup2 onto 3 and 4 then never meets a source already there.
+      const auto socket_copy = ::fcntl(kernel_fd, F_DUPFD_CLOEXEC, LVH_VHCI_ATTACH_UHID_FD + 1);
+      const auto uhid_copy = ::fcntl(uhid, F_DUPFD_CLOEXEC, LVH_VHCI_ATTACH_UHID_FD + 1);
+      ::close(uhid);
+      auto error = socket_copy < 0 || uhid_copy < 0 ? EMFILE : 0;
+
+      posix_spawn_file_actions_t actions;
+      if (error == 0) {
+        error = ::posix_spawn_file_actions_init(&actions);
+      }
+      if (error == 0) {
+        ::posix_spawn_file_actions_adddup2(&actions, socket_copy, LVH_VHCI_ATTACH_SOCKET_FD);
+        ::posix_spawn_file_actions_adddup2(&actions, uhid_copy, LVH_VHCI_ATTACH_UHID_FD);
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 34)
+        ::posix_spawn_file_actions_addclosefrom_np(&actions, LVH_VHCI_ATTACH_UHID_FD + 1);
+#endif
+        auto program = host.helper.string();
+        auto port = std::to_string(request.port);
+        auto devid = std::to_string(request.devid);
+        auto speed = std::to_string(request.speed);
+        std::array<char *, 5> arguments {program.data(), port.data(), devid.data(), speed.data(), nullptr};
+        std::array<char *, 1> environment {nullptr};
+        pid_t child = 0;
+        error = ::posix_spawn(&child, program.c_str(), &actions, nullptr, arguments.data(), environment.data());
+        ::posix_spawn_file_actions_destroy(&actions);
+        if (error == 0) {
+          int status = 0;
+          while (::waitpid(child, &status, 0) < 0) {
+            if (errno != EINTR) {
+              status = -1;
+              break;
+            }
+          }
+          error = status < 0 ? EIO : helper_error(status);
+        }
+      }
+      for (const auto fd : {socket_copy, uhid_copy}) {
+        if (fd >= 0) {
+          ::close(fd);
+        }
+      }
+      return error;
+    }
+
+    int write_attach(const VhciHost &host, const AttachRequest &request, int kernel_fd) {
+      if (host.write_attach) {
+        return host.write_attach(request, kernel_fd);
+      }
+      const auto error = write_attach_file(host, request_text(request, kernel_fd));
+      if ((error == EACCES || error == EPERM) && !host.helper.empty()) {
+        return run_helper(host, request, kernel_fd);
+      }
       return error;
     }
 
@@ -145,8 +230,8 @@ namespace lvh::detail::switch2_usb {
         if (port.hub != "hs" || port.state != port_free) {
           continue;
         }
-        const auto request = std::format("{} {} {} {}", port.port, kernel_fd, (1U << 16U) | (port.port + 1U), speed_full);
-        const auto error = host.write_attach ? host.write_attach(request, kernel_fd) : write_attach_file(host, request);
+        const AttachRequest request {.port = port.port, .devid = (1U << 16U) | (port.port + 1U), .speed = speed_full};
+        const auto error = write_attach(host, request, kernel_fd);
         if (error == 0) {
           return {port.port, OperationStatus::success()};
         }
@@ -594,8 +679,20 @@ namespace lvh::detail::switch2_usb {
 
   }  // namespace
 
-  bool attach_writable(const VhciHost &host) {
-    return ::access((host.controller / "attach").c_str(), W_OK) == 0;
+  bool can_attach(const VhciHost &host) {
+    if (::access((host.controller / "attach").c_str(), W_OK) == 0) {
+      return true;
+    }
+    std::error_code error;
+    if (host.helper.empty() || ::access(host.helper.c_str(), X_OK) != 0 || !std::filesystem::is_directory(host.controller, error)) {
+      return false;
+    }
+    const auto uhid = ::open(host.uhid.c_str(), O_RDWR | O_CLOEXEC);
+    if (uhid < 0) {
+      return false;
+    }
+    ::close(uhid);
+    return true;
   }
 
   BackendGamepadCreationResult create_gamepad(

@@ -36,6 +36,7 @@
 #include "fixtures/linux_backend_test_hooks.hpp"
 #include "fixtures/usbip_host.hpp"
 #include "platform/linux/usbip_device.hpp"
+#include "platform/linux/vhci_attach/vhci_attach.h"
 #include "shared/switch2_protocol.hpp"
 
 namespace {
@@ -123,7 +124,7 @@ namespace {
       write_file(root_ / "vhci_hcd.0" / "attach", "");
       vhci_.controller = root_ / "vhci_hcd.0";
       vhci_.usb_devices = root_ / "usb";
-      vhci_.write_attach = [this](std::string_view request, int kernel_fd) {
+      vhci_.write_attach = [this](const lvh::detail::switch2_usb::AttachRequest &request, int kernel_fd) {
         return fake_attach(request, kernel_fd);
       };
       options_.profile = lvh::profiles::switch2_pro();
@@ -146,8 +147,8 @@ namespace {
     }
 
     // Plays vhci_hcd's attach: keeps the kernel end and lists the port as used once enumerated.
-    int fake_attach(std::string_view request, int kernel_fd) {
-      requests_.emplace_back(request);
+    int fake_attach(const lvh::detail::switch2_usb::AttachRequest &request, int kernel_fd) {
+      requests_.push_back(std::format("{} {} {} {}", request.port, kernel_fd, request.devid, request.speed));
       if (!attach_errors_.empty()) {
         const auto error = attach_errors_.front();
         attach_errors_.pop_front();
@@ -156,7 +157,7 @@ namespace {
         }
       }
       kernel_ = ::dup(kernel_fd);
-      const auto port = static_cast<unsigned>(std::stoul(std::string {request}));
+      const auto port = request.port;
       write_file(root_ / "vhci_hcd.0" / "status", vhci_status({{port, "10-1"}}));
       return 0;
     }
@@ -562,6 +563,107 @@ TEST_F(LinuxSwitch2UsbTest, CarriesTwoPaddles) {
   auto created = create();
   ASSERT_TRUE(created) << created.status.message();
   EXPECT_EQ(created.rear_paddle_count, 2U);
+  EXPECT_TRUE(created.gamepad->close().ok());
+}
+
+namespace {
+  /**
+   * @brief Attach through the fake helper: vhci's attach read-only, the helper's own attach file writable.
+   */
+  class LinuxSwitch2HelperTest: public LinuxSwitch2UsbTest {
+  protected:
+    void SetUp() override {
+      LinuxSwitch2UsbTest::SetUp();
+      if (::geteuid() == 0) {
+        GTEST_SKIP() << "root ignores file modes";
+      }
+      fs::create_directories(root_ / "helper");
+      helper_ = root_ / "helper" / "lvh-vhci-attach";
+      fs::copy_file(LIBVIRTUALHID_TEST_FAKE_VHCI_ATTACH_PATH, helper_);
+      fs::permissions(helper_, fs::perms::owner_all);
+      write_file(root_ / "helper" / "attach", "");
+      fs::permissions(root_ / "vhci_hcd.0" / "attach", fs::perms::owner_read);
+      vhci_.write_attach = nullptr;
+      vhci_.helper = helper_;
+      vhci_.uhid = "/dev/null";
+    }
+
+    std::string helper_request() const {
+      return read_file(root_ / "helper" / "attach");
+    }
+
+    void exit_codes(const std::string &codes) const {
+      write_file(root_ / "helper" / "exit-codes", codes);
+    }
+
+    fs::path helper_;
+  };
+}  // namespace
+
+TEST_F(LinuxSwitch2HelperTest, AttachesThroughTheHelperWhenAttachIsReadOnly) {
+  auto created = create();
+  ASSERT_TRUE(created) << created.status.message();
+  EXPECT_TRUE(backend_->capabilities().supports_virtual_usb);
+  EXPECT_EQ(helper_request(), "0 3 65537 2") << "the helper sees the socket as fd 3";
+  EXPECT_EQ(read_file(root_ / "vhci_hcd.0" / "attach"), "");
+  EXPECT_TRUE(created.gamepad->close().ok());
+}
+
+TEST_F(LinuxSwitch2HelperTest, MovesToTheNextPortWhenTheHelperFindsItBusy) {
+  exit_codes("16\n");
+  auto created = create();
+  ASSERT_TRUE(created) << created.status.message();
+  EXPECT_EQ(helper_request(), "1 3 65538 2");
+  EXPECT_TRUE(created.gamepad->close().ok());
+}
+
+TEST_F(LinuxSwitch2HelperTest, MapsHelperRefusals) {
+  exit_codes("13\n");
+  EXPECT_EQ(create().status.code(), lvh::ErrorCode::virtual_usb_unavailable) << "helper not setgid: EACCES";
+  exit_codes(std::format("{}\n", LVH_VHCI_ATTACH_EXIT_UHID));
+  EXPECT_EQ(create().status.code(), lvh::ErrorCode::virtual_usb_unavailable);
+  exit_codes(std::format("{}\n", LVH_VHCI_ATTACH_EXIT_USAGE));
+  EXPECT_EQ(create().status.code(), lvh::ErrorCode::backend_failure);
+  exit_codes("250\n");
+  EXPECT_EQ(create().status.code(), lvh::ErrorCode::backend_failure);
+  EXPECT_EQ(helper_request(), "");
+
+  vhci_.uhid = root_ / "no-uhid";
+  EXPECT_EQ(create().status.code(), lvh::ErrorCode::virtual_usb_unavailable);
+  vhci_.uhid = "/dev/null";
+  vhci_.helper = root_ / "helper" / "missing";
+  EXPECT_EQ(create().status.code(), lvh::ErrorCode::virtual_usb_unavailable);
+}
+
+TEST_F(LinuxSwitch2HelperTest, OffersVirtualUsbOnlyWithAUsableHelper) {
+  EXPECT_TRUE(lvh::detail::switch2_usb::can_attach(vhci_));
+
+  auto without = vhci_;
+  without.helper.clear();
+  EXPECT_FALSE(lvh::detail::switch2_usb::can_attach(without));
+  auto no_uhid = vhci_;
+  no_uhid.uhid = root_ / "no-uhid";
+  EXPECT_FALSE(lvh::detail::switch2_usb::can_attach(no_uhid));
+  auto no_controller = vhci_;
+  no_controller.controller = root_ / "missing";
+  EXPECT_FALSE(lvh::detail::switch2_usb::can_attach(no_controller));
+  fs::permissions(helper_, fs::perms::owner_read | fs::perms::owner_write);
+  EXPECT_FALSE(lvh::detail::switch2_usb::can_attach(vhci_)) << "not executable";
+}
+
+TEST_F(LinuxSwitch2HelperTest, TakesTheHelperFromRuntimeOptions) {
+  auto without = vhci_;
+  without.helper.clear();
+  auto backend = lvh::detail::test::linux_backend_with_vhci(without);
+  EXPECT_FALSE(backend->capabilities().supports_virtual_usb);
+
+  lvh::RuntimeOptions options;
+  options.vhci_attach_helper = helper_.string();
+  backend->apply_options(options);
+  EXPECT_TRUE(backend->capabilities().supports_virtual_usb);
+  auto created = backend->create_gamepad(1, options_);
+  ASSERT_TRUE(created) << created.status.message();
+  EXPECT_EQ(helper_request(), "0 3 65537 2");
   EXPECT_TRUE(created.gamepad->close().ok());
 }
 

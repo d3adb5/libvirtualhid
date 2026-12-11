@@ -70,6 +70,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
          "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_linux_backend.cpp"
          "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_linux_consumers.cpp"
          "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_linux_switch2_usb.cpp"
+         "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_vhci_attach_helper.cpp"
+         "${PROJECT_SOURCE_DIR}/src/platform/linux/vhci_attach/vhci_attach.c"
          "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_usbip_device.cpp")
 
     if(LIBVIRTUALHID_ENABLE_XTEST)
@@ -150,6 +152,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(${TEST_BINARY}
       PRIVATE
       LIBVIRTUALHID_TEST_SDL3_XBOX_CONSUMER_PATH="$<TARGET_FILE:test_linux_sdl3_xbox_consumer>")
+
+    # Stand-in for lvh-vhci-attach: the real checks against a fake attach file next to it.
+    add_executable(test_fake_vhci_attach
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/fake_vhci_attach.c"
+      "${PROJECT_SOURCE_DIR}/src/platform/linux/vhci_attach/vhci_attach.c")
+    target_include_directories(test_fake_vhci_attach PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    add_dependencies(${TEST_BINARY} test_fake_vhci_attach)
+    target_compile_definitions(${TEST_BINARY}
+      PRIVATE
+      LIBVIRTUALHID_TEST_FAKE_VHCI_ATTACH_PATH="$<TARGET_FILE:test_fake_vhci_attach>")
 elseif(APPLE)
     target_link_libraries(${TEST_BINARY}
       PRIVATE

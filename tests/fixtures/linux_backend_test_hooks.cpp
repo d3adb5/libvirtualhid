@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -2934,6 +2935,15 @@ namespace lvh::detail::test {
     }
 
     return result;
+  }
+
+  std::unique_ptr<Backend> linux_backend_with_vhci(switch2_usb::VhciHost vhci) {
+    for (const auto *path : {&vhci.controller, &vhci.usb_devices}) {
+      if (std::filesystem::weakly_canonical(*path).string().starts_with("/sys")) {
+        std::abort();
+      }
+    }
+    return std::make_unique<LinuxUhidBackend>(std::move(vhci));
   }
 
   BackendCapabilities linux_backend_fake_unavailable_capabilities() {

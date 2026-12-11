@@ -7,6 +7,7 @@
 // standard includes
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +15,9 @@
 #include <vector>
 
 // local includes
+#include "core/backend.hpp"
+#include "platform/linux/switch2_usb_gamepad.hpp"
+
 #include <libvirtualhid/types.hpp>
 
 namespace lvh::detail::test {
@@ -1317,6 +1321,16 @@ namespace lvh::detail::test {
    * @return Creation and close statuses for each backend device.
    */
   LinuxBackendFakeCreationResult linux_backend_create_all_fake_success();
+
+  /**
+   * @brief Create a Linux backend whose virtual USB devices attach to a fake vhci_hcd.
+   *
+   * Aborts when @p vhci points into `/sys`, so a test can never attach a real device.
+   *
+   * @param vhci Fake vhci_hcd directory, USB device directory and attach writer.
+   * @return Linux backend.
+   */
+  std::unique_ptr<Backend> linux_backend_with_vhci(switch2_usb::VhciHost vhci);
 
   /**
    * @brief Get Linux backend capabilities while fake device-node access fails.

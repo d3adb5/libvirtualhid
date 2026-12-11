@@ -15,6 +15,7 @@
 
 // local includes
 #include "core/backend.hpp"
+#include "shared/switch2_protocol.hpp"
 
 #include <libvirtualhid/profiles.hpp>
 #include <libvirtualhid/report.hpp>
@@ -198,8 +199,11 @@ namespace lvh::detail {
     explicit RuntimeState(RuntimeOptions runtime_options):
         options {std::move(runtime_options)},
         logger {std::make_shared<Logger>(options.log_callback)},
-        backend {create_backend(options.backend)},
+        backend {create_backend(options)},
         caps {backend->capabilities()} {
+      backend->set_log_callback([sink = logger](LogLevel level, const std::string &message) {
+        sink->emit(level, message);
+      });
       logger->emit(LogLevel::info, "initialized " + caps.backend_name + " backend");
     }
 
@@ -254,6 +258,9 @@ namespace lvh {
       }
       if (options.profile.capabilities.rear_paddle_count > max_rear_paddle_count) {
         return OperationStatus::failure(invalid_argument, "device profile declares more than four rear paddles");
+      }
+      if (options.profile.gamepad_kind == GamepadProfileKind::switch2_pro && !detail::switch2::valid_usb_serial(options.profile.linux_phys)) {
+        return OperationStatus::failure(invalid_argument, "linux_phys must be at most 126 printable ASCII characters for a USB serial number");
       }
 
       return OperationStatus::success();

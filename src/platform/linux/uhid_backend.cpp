@@ -71,6 +71,7 @@
 #include "core/backend.hpp"
 #include "platform/shared/xbox_bluetooth_transport.hpp"
 #if defined(__linux__)
+  #include "platform/linux/switch2_usb_gamepad.hpp"
   #include "shared/playstation_feature_reports.hpp"
   #include "shared/switch_pro_protocol.hpp"
 #endif
@@ -4102,7 +4103,18 @@ namespace lvh::detail {
      */
     class LinuxUhidBackend final: public Backend {
     public:
+#if defined(__linux__)
+      /**
+       * @brief Create the backend.
+       *
+       * @param vhci Where virtual USB devices attach; tests pass a fake directory.
+       */
+      explicit LinuxUhidBackend(switch2_usb::VhciHost vhci = {}):
+          vhci_ {std::move(vhci)} {
+        capabilities_.supports_virtual_usb = switch2_usb::attach_writable(vhci_);
+#else
       LinuxUhidBackend() {
+#endif
         const auto uhid_accessible = can_access_uhid();
         const auto uinput_accessible = can_access_uinput();
         const auto xtest_accessible = can_use_xtest();
@@ -4126,11 +4138,24 @@ namespace lvh::detail {
         return capabilities_;
       }
 
+#if defined(__linux__)
+      bool implements_virtual_usb() const override {
+        return true;
+      }
+
+      void set_log_callback(LogCallback callback) override {
+        log_ = std::move(callback);
+      }
+#endif
+
       BackendGamepadCreationResult create_gamepad(DeviceId id, const CreateGamepadOptions &options) override {
         if (options.prefer_input_events && !uses_uinput_gamepad_profile(options.profile.gamepad_kind)) {
           return {OperationStatus::failure(ErrorCode::unsupported_profile, "requested gamepad profile has no input-event backend"), nullptr};
         }
 #if defined(__linux__)
+        if (options.profile.gamepad_kind == GamepadProfileKind::switch2_pro) {
+          return switch2_usb::create_gamepad(id, options, vhci_, log_);
+        }
         if (prefers_uhid_gamepad_profile(options.profile.gamepad_kind, options.prefer_input_events)) {
           const auto fd = system_open(uhid_path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
           if (fd >= 0) {
@@ -4312,6 +4337,10 @@ namespace lvh::detail {
       }
 
       BackendCapabilities capabilities_;
+#if defined(__linux__)
+      switch2_usb::VhciHost vhci_;
+      LogCallback log_;
+#endif
     };
 
   }  // namespace

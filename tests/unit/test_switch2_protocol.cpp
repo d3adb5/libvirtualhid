@@ -125,6 +125,33 @@ TEST(Switch2ProfileTest, FakeBackendCreatesItWithBothPaddles) {
   EXPECT_TRUE(created.gamepad->close().ok());
 }
 
+TEST(Switch2ProfileTest, FakeBackendCanRefuseVirtualUsbForFallbackTests) {
+  lvh::RuntimeOptions options;
+  options.fake_backend_virtual_usb = false;
+  auto runtime = lvh::Runtime::create(options);
+  EXPECT_FALSE(runtime->capabilities().supports_virtual_usb);
+
+  const auto refused = runtime->create_gamepad(lvh::profiles::switch2_pro());
+  EXPECT_FALSE(refused);
+  EXPECT_EQ(refused.status.code(), lvh::ErrorCode::virtual_usb_unavailable);
+  auto fallback = runtime->create_gamepad(lvh::profiles::switch_pro());
+  ASSERT_TRUE(fallback) << fallback.status.message();
+  EXPECT_TRUE(fallback.gamepad->close().ok());
+}
+
+TEST(Switch2ProfileTest, RuntimeRejectsPhysicalIdentitiesThatAreNoUsbSerial) {
+  auto runtime = lvh::Runtime::create();
+  auto profile = lvh::profiles::switch2_pro();
+  profile.linux_phys = "seat\t1";
+  EXPECT_EQ(runtime->create_gamepad(profile).status.code(), lvh::ErrorCode::invalid_argument);
+  profile.linux_phys = std::string(127, 'x');
+  EXPECT_EQ(runtime->create_gamepad(profile).status.code(), lvh::ErrorCode::invalid_argument);
+  profile.linux_phys = "hermes-kms-1";
+  auto created = runtime->create_gamepad(profile);
+  ASSERT_TRUE(created) << created.status.message();
+  EXPECT_TRUE(created.gamepad->close().ok());
+}
+
 TEST(Switch2ReportTest, PacksButtonsWhereSdlReadsThem) {
   using enum lvh::GamepadButton;
 

@@ -57,6 +57,8 @@ namespace lvh::tools::virtualhid_control {
         return L"hidraw";
       case sysfs:
         return L"sysfs";
+      case usb_device:
+        return L"USB device";
       case other:
         return L"other";
     }

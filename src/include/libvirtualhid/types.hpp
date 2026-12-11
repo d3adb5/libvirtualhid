@@ -137,8 +137,20 @@ namespace lvh {
 
     /**
      * @brief Optional callback for diagnostic messages.
+     *
+     * Virtual USB devices also log from their I/O threads.
      */
     LogCallback log_callback;
+
+    /**
+     * @brief Whether the fake backend offers virtual USB devices.
+     *
+     * Set to `false` to test fallbacks: the fake backend then reports no
+     * `supports_virtual_usb` and fails `switch2_pro` creation with
+     * `ErrorCode::virtual_usb_unavailable`, as a Linux host without
+     * `vhci-hcd` does. Other backends ignore it.
+     */
+    bool fake_backend_virtual_usb = true;
   };
 
   /**
@@ -218,6 +230,7 @@ namespace lvh {
     joystick,  ///< Linux `/dev/input/js*` node or equivalent.
     hidraw,  ///< Linux `/dev/hidraw*` node or equivalent.
     sysfs,  ///< Linux sysfs path or equivalent diagnostic path.
+    usb_device,  ///< Linux usbfs node `/dev/bus/usb/BBB/DDD` of a virtual USB device.
     other,  ///< Other platform-specific device path.
   };
 
@@ -403,6 +416,11 @@ namespace lvh {
      * Explicit identities require exact matching during node discovery,
      * including kernel-renamed input children identified by their HID parent.
      * The consuming application must install the corresponding seat policy.
+     *
+     * Virtual USB devices (`switch2_pro`) have no phys: this value becomes
+     * their USB serial number instead (udev `ATTR{serial}`, `HID_UNIQ` of
+     * their HID children), `00` when empty, as on the real controller. It
+     * must then be at most 126 printable ASCII characters.
      */
     std::string linux_phys;
 

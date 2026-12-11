@@ -133,7 +133,8 @@ namespace lvh::detail {
      */
     class FakeBackend final: public Backend {
     public:
-      FakeBackend() {
+      explicit FakeBackend(bool virtual_usb):
+          virtual_usb_ {virtual_usb} {
         capabilities_.backend_name = "fake";
         capabilities_.supports_gamepad = true;
         capabilities_.supports_keyboard = true;
@@ -142,7 +143,7 @@ namespace lvh::detail {
         capabilities_.supports_trackpad = true;
         capabilities_.supports_pen_tablet = true;
         capabilities_.supports_output_reports = true;
-        capabilities_.supports_virtual_usb = true;
+        capabilities_.supports_virtual_usb = virtual_usb;
       }
 
       const BackendCapabilities &capabilities() const override {
@@ -154,6 +155,12 @@ namespace lvh::detail {
       }
 
       BackendGamepadCreationResult create_gamepad(DeviceId /*id*/, const CreateGamepadOptions &options) override {
+        if (options.profile.gamepad_kind == GamepadProfileKind::switch2_pro && !virtual_usb_) {
+          return {
+            OperationStatus::failure(ErrorCode::virtual_usb_unavailable, "virtual USB is off (RuntimeOptions::fake_backend_virtual_usb)"),
+            nullptr,
+          };
+        }
         return {
           OperationStatus::success(),
           std::make_unique<FakeGamepad>(),
@@ -192,14 +199,15 @@ namespace lvh::detail {
       }
 
     private:
+      bool virtual_usb_;
       BackendCapabilities capabilities_;
     };
 
   }  // namespace
 
-  std::unique_ptr<Backend> create_backend(BackendKind kind) {
-    if (kind == BackendKind::fake) {
-      return std::make_unique<FakeBackend>();
+  std::unique_ptr<Backend> create_backend(const RuntimeOptions &options) {
+    if (options.backend == BackendKind::fake) {
+      return std::make_unique<FakeBackend>(options.fake_backend_virtual_usb);
     }
 
     return create_platform_backend();

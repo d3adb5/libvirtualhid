@@ -520,6 +520,13 @@ namespace lvh::detail {
     }
 
     /**
+     * @brief Set where the backend sends diagnostics, including from device I/O threads.
+     *
+     * @param callback Diagnostics sink; the default implementation ignores it.
+     */
+    virtual void set_log_callback(LogCallback /*callback*/) {}
+
+    /**
      * @brief Create a backend gamepad device.
      *
      * @param id Runtime-assigned device id.
@@ -578,12 +585,12 @@ namespace lvh::detail {
   };
 
   /**
-   * @brief Create a backend for the requested backend kind.
+   * @brief Create the backend requested by runtime options.
    *
-   * @param kind Requested backend kind.
+   * @param options Runtime options: backend kind and fake backend settings.
    * @return Backend implementation.
    */
-  std::unique_ptr<Backend> create_backend(BackendKind kind);
+  std::unique_ptr<Backend> create_backend(const RuntimeOptions &options);
 
   /**
    * @brief Create the platform default backend for the current operating system.

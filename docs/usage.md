@@ -56,9 +56,14 @@ optional inputs or feedback. The
 updates, metadata, output callbacks, and lifecycle handling.
 
 Built-in profiles cover Generic HID, Xbox 360, Xbox One, Xbox Series,
-DualShock 4, DualSense, and Switch Pro. PlayStation profiles offer explicit USB
-and Bluetooth variants. Device names can be customized through
-`DeviceProfile::name`.
+DualShock 4, DualSense, Switch Pro, and the wired Switch 2 Pro Controller.
+PlayStation profiles offer explicit USB and Bluetooth variants. Device names
+can be customized through `DeviceProfile::name`.
+
+`profiles::switch2_pro()` is a virtual USB device. Creation fails with
+`ErrorCode::virtual_usb_unavailable` where the host cannot attach one; fall
+back to `profiles::switch_pro()` then. Tests can simulate that host with the
+fake backend by setting `RuntimeOptions::fake_backend_virtual_usb` to `false`.
 
 The API also exposes `Keyboard`, `Mouse`, `Touchscreen`, `Trackpad`, and
 `PenTablet` where supported. `DeviceNode` provides paths for diagnostics or

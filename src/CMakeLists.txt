@@ -60,6 +60,11 @@ function(libvirtualhid_add_library target_name)
           PRIVATE
           "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/platform/linux/uhid_backend.cpp"
           "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/platform/linux/usbip_device.cpp")
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_sources(${target_name}
+              PRIVATE
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/platform/linux/switch2_usb_gamepad.cpp")
+        endif()
         target_link_libraries(${target_name}
           PUBLIC
           Threads::Threads

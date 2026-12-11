@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <numbers>
 #include <string_view>
 
@@ -259,6 +260,22 @@ namespace lvh::detail::switch2 {
       rumble.low_frequency = std::max(rumble.low_frequency, decode_amplitude(low));
     }
     return rumble;
+  }
+
+  bool valid_usb_serial(std::string_view serial) {
+    return serial.size() <= max_usb_serial_length && std::ranges::all_of(serial, [](char character) {
+             return character >= 0x20 && character <= 0x7E;
+           });
+  }
+
+  std::string flash_serial(std::string_view stable_id, DeviceId fallback_id) {
+    const auto identity = stable_id.empty() ? std::format("lvh-device-{}", fallback_id) : std::string {stable_id};
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (const auto character : identity) {
+      hash ^= static_cast<std::uint8_t>(character);
+      hash *= 1099511628211ULL;
+    }
+    return std::format("HEJ7{:010}", hash % 10000000000ULL);
   }
 
   Controller::Controller(std::string_view serial) {

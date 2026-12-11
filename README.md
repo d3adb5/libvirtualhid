@@ -48,6 +48,8 @@ companion stay behind backend implementations.
   through Linux `uhid`; Generic and Xbox 360 gamepads plus keyboard, mouse,
   touchscreen, trackpad, and pen tablet devices through `uinput`. Xbox One and
   Xbox Series fall back to `uinput` when `uhid` is unavailable.
+- A wired Nintendo Switch 2 Pro Controller on Linux, attached as a USB device
+  through `vhci_hcd` (USB/IP), since SDL and Steam drive it only over USB.
 - Windows gamepads, keyboards, and Raw Input-visible mice through user-mode
   UMDF2 drivers. Xbox 360 uses a broker-owned XUSB software-device personality;
   the other profiles use Virtual HID Framework. Win32 keyboard and mouse

@@ -69,6 +69,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
          "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_backend_test_hooks.cpp"
          "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_linux_backend.cpp"
          "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_linux_consumers.cpp"
+         "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_linux_switch2_usb.cpp"
          "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_usbip_device.cpp")
 
     if(LIBVIRTUALHID_ENABLE_XTEST)

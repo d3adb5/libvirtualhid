@@ -94,6 +94,28 @@ namespace lvh::detail::switch2 {
   std::optional<Rumble> decode_rumble(std::span<const std::uint8_t> report);
 
   /**
+   * @brief Longest USB string descriptor text: 126 UTF-16 code units.
+   */
+  inline constexpr std::size_t max_usb_serial_length = 126;
+
+  /**
+   * @brief Check a USB serial number string.
+   *
+   * @param serial Serial number text.
+   * @return True for at most `max_usb_serial_length` printable ASCII characters.
+   */
+  bool valid_usb_serial(std::string_view serial);
+
+  /**
+   * @brief Derive the serial number stored in the controller's flash.
+   *
+   * @param stable_id Consumer stable identity; empty uses @p fallback_id.
+   * @param fallback_id Runtime device id used without a stable identity.
+   * @return `HEJ7` and 10 digits, stable for the same identity.
+   */
+  std::string flash_serial(std::string_view stable_id, DeviceId fallback_id);
+
+  /**
    * @brief A host command the controller acted on or did not know.
    */
   struct CommandEvent {

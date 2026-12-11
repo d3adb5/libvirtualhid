@@ -4,12 +4,12 @@ The public C++ API is shared across platforms, but device availability and
 feedback depend on the installed backend and selected profile. Query runtime
 and effective profile capabilities before enabling optional features.
 
-| Platform | Gamepads                                                                                           | Other devices                                                                                          | Requirements                                                             |
-|----------|----------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
-| Windows  | Generic, Xbox, PlayStation, Switch Pro                                                             | Driver-backed keyboard and relative mouse; Win32 keyboard, text, and mouse fallback                    | AMD64 UMDF package and machine license for driver-backed devices         |
-| Linux    | Generic and Xbox 360 through `uinput`; PlayStation, Switch Pro, Xbox One and Series through `uhid` | Keyboard, mouse, touchscreen, trackpad, pen tablet through `uinput`; XTest keyboard and mouse fallback | Writable device nodes and required kernel modules                        |
-| FreeBSD  | Built-in profiles through `uinput`                                                                 | Keyboard, mouse, touchscreen, trackpad, pen tablet through `uinput`; XTest fallback                    | Writable `uinput` device node                                            |
-| macOS    | Built-in profiles through the virtual HID broker                                                   | CoreGraphics keyboard and mouse                                                                        | Signed broker, Apple entitlement, system permission, and machine license |
+| Platform | Gamepads                                                                                                                            | Other devices                                                                                          | Requirements                                                             |
+|----------|-------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
+| Windows  | Generic, Xbox, PlayStation, Switch Pro                                                                                              | Driver-backed keyboard and relative mouse; Win32 keyboard, text, and mouse fallback                    | AMD64 UMDF package and machine license for driver-backed devices         |
+| Linux    | Generic and Xbox 360 through `uinput`; PlayStation, Switch Pro, Xbox One and Series through `uhid`; Switch 2 Pro through `vhci_hcd` | Keyboard, mouse, touchscreen, trackpad, pen tablet through `uinput`; XTest keyboard and mouse fallback | Writable device nodes and required kernel modules                        |
+| FreeBSD  | Built-in profiles through `uinput`                                                                                                  | Keyboard, mouse, touchscreen, trackpad, pen tablet through `uinput`; XTest fallback                    | Writable `uinput` device node                                            |
+| macOS    | Built-in profiles through the virtual HID broker                                                                                    | CoreGraphics keyboard and mouse                                                                        | Signed broker, Apple entitlement, system permission, and machine license |
 
 ## Windows
 
@@ -92,6 +92,45 @@ from the supplied stable identity and session physical identity. Supplying an
 explicit colon-separated MAC uses that MAC directly. USB status and device
 information replies advertise the same identity, so multiple virtual Switch
 controllers no longer share a fixed protocol MAC.
+
+### Switch 2 Pro Controller (virtual USB)
+
+SDL and Steam drive the Switch 2 Pro Controller only through libusb, so Linux
+attaches `profiles::switch2_pro()` as a full-speed USB device through
+`vhci_hcd`, the USB/IP host driver, instead of `uhid`. The library serves the
+device over a socket it passes to the kernel; closing the controller, or the
+process exiting, detaches it. Each controller takes one of the eight
+high-speed `vhci_hcd` ports. FreeBSD, Windows and macOS report
+`virtual_usb_unavailable` for this profile.
+
+Load the module at boot and let one dedicated group write its `attach` file.
+Writing `attach` plugs in an arbitrary USB device, so do not grant it to
+`input` or to desktop users:
+
+```sh
+echo vhci-hcd | sudo tee /etc/modules-load.d/vhci-hcd.conf
+sudo groupadd --system vhci
+sudo usermod -aG vhci "$USER"
+sudo modprobe vhci-hcd
+```
+
+```udev
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="vhci_hcd.*", TEST=="attach", RUN+="/usr/bin/chgrp vhci /sys%p/attach /sys%p/detach", RUN+="/usr/bin/chmod 0220 /sys%p/attach /sys%p/detach"
+```
+
+The attributes appear only once the driver binds, hence `bind`. Without the
+module or the permission, `BackendCapabilities::supports_virtual_usb` is false
+and creation fails with `ErrorCode::virtual_usb_unavailable`, whose message
+names the cause; it also fails that way when every port is taken.
+
+`DeviceProfile::linux_phys` becomes the USB serial number, `00` when empty, as
+on the real controller: udev matches it as `ATTR{serial}` on the
+`usb_device` and HID children carry it as `HID_UNIQ`. Seat rules can assign
+`ID_SEAT` from it on the USB device under `/devices/platform/vhci_hcd.*`.
+The flash serial SDL and Steam read derives from `GamepadMetadata::stable_id`.
+`device_nodes()` returns the `/dev/bus/usb/BBB/DDD` node, which libusb opens,
+the sysfs device, and any `hidraw` and event children a kernel driver created.
+`prefer_input_events` is rejected for this profile.
 
 Virtual Xbox One and Series controllers use `uhid` with a kernel-only vendor
 marker so physical-controller drivers such as `xpadneo` cannot intercept

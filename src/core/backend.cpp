@@ -142,10 +142,15 @@ namespace lvh::detail {
         capabilities_.supports_trackpad = true;
         capabilities_.supports_pen_tablet = true;
         capabilities_.supports_output_reports = true;
+        capabilities_.supports_virtual_usb = true;
       }
 
       const BackendCapabilities &capabilities() const override {
         return capabilities_;
+      }
+
+      bool implements_virtual_usb() const override {
+        return true;
       }
 
       BackendGamepadCreationResult create_gamepad(DeviceId /*id*/, const CreateGamepadOptions &options) override {

@@ -36,7 +36,8 @@ function(libvirtualhid_add_library target_name)
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/core/profiles.cpp"
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/core/report.cpp"
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/core/runtime.cpp"
-      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/core/types.cpp")
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/core/types.cpp"
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/switch2_protocol.cpp")
 
     if(LIBVIRTUALHID_USES_THREADS)
         find_package(Threads REQUIRED)

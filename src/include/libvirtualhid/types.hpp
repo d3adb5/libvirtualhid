@@ -37,6 +37,7 @@ namespace lvh {
     activation_limit_reached,  ///< License has no remaining machine activations.
     network_unavailable,  ///< License provider could not be reached.
     backend_failure,  ///< Backend-specific operation failed.
+    virtual_usb_unavailable,  ///< Host cannot attach a virtual USB device now; another profile may still work.
   };
 
   /**
@@ -198,6 +199,15 @@ namespace lvh {
      * @brief Whether the backend requires an installed driver package.
      */
     bool requires_installed_driver = false;
+
+    /**
+     * @brief Whether virtual USB devices, such as `switch2_pro`, could be attached when the runtime started.
+     *
+     * Linux needs the `vhci-hcd` module and write access to its `attach`
+     * file. Creation checks again and fails with
+     * `ErrorCode::virtual_usb_unavailable` when the host cannot attach one.
+     */
+    bool supports_virtual_usb = false;
   };
 
   /**
@@ -258,6 +268,7 @@ namespace lvh {
     dualsense,  ///< PlayStation DualSense-compatible profile.
     switch_pro,  ///< Nintendo Switch Pro-compatible profile.
     dualshock4,  ///< PlayStation DualShock 4-compatible profile.
+    switch2_pro,  ///< Wired Nintendo Switch 2 Pro Controller, a virtual USB device.
   };
 
   /**

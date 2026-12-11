@@ -112,6 +112,9 @@ namespace lvh::detail::windows {
         return LVH_WINDOWS_GAMEPAD_DUALSENSE;
       case switch_pro:
         return LVH_WINDOWS_GAMEPAD_SWITCH_PRO;
+      case switch2_pro:
+        // A virtual USB device; the runtime refuses it before it reaches the Windows driver.
+        break;
     }
 
     return LVH_WINDOWS_GAMEPAD_GENERIC;

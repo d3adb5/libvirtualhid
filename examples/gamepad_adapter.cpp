@@ -39,6 +39,9 @@ namespace {
     if (name == "switch") {
       return lvh::profiles::switch_pro();
     }
+    if (name == "switch2") {
+      return lvh::profiles::switch2_pro();
+    }
 
     return std::nullopt;
   }
@@ -56,6 +59,7 @@ namespace {
       case dualsense:
         return playstation;
       case switch_pro:
+      case switch2_pro:
         return nintendo;
       case generic:
         return unknown;

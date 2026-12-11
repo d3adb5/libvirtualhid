@@ -12,6 +12,8 @@
 #include <vector>
 
 // local includes
+#include "shared/switch2_protocol.hpp"
+
 #include <libvirtualhid/profiles.hpp>
 
 namespace lvh::profiles {
@@ -2046,6 +2048,31 @@ namespace lvh::profiles {
       return profile;
     }
 
+    DeviceProfile make_switch2_pro_profile() {
+      DeviceProfile profile;
+      profile.device_type = DeviceType::gamepad;
+      profile.gamepad_kind = GamepadProfileKind::switch2_pro;
+      profile.bus_type = BusType::usb;
+      profile.vendor_id = detail::switch2::vendor_id;
+      profile.product_id = detail::switch2::pro_product_id;
+      profile.version = detail::switch2::pro_device_version;
+      profile.report_id = detail::switch2::unified_report_id;
+      profile.input_report_size = detail::switch2::report_size;
+      profile.output_report_size = detail::switch2::report_size;
+      // The USB product string SDL and Steam see, as on the real controller.
+      profile.name = "Switch 2 Pro Controller";
+      profile.manufacturer = "Nintendo";
+      profile.capabilities = {
+        .supports_rumble = true,
+        .supports_motion = true,
+        .supports_battery = true,
+        .supports_player_leds = true,
+        .rear_paddle_count = 2,
+      };
+      profile.report_descriptor = detail::switch2::pro_report_descriptor();
+      return profile;
+    }
+
     DeviceProfile make_simple_profile(DeviceType device_type, std::string name, std::uint16_t product_id) {
       DeviceProfile profile;
       profile.device_type = device_type;
@@ -2134,6 +2161,10 @@ namespace lvh::profiles {
     return make_switch_pro_profile();
   }
 
+  DeviceProfile switch2_pro() {
+    return make_switch2_pro_profile();
+  }
+
   DeviceProfile keyboard() {
     return make_simple_profile(DeviceType::keyboard, "libvirtualhid Keyboard", 0x0002);
   }
@@ -2170,6 +2201,8 @@ namespace lvh::profiles {
         return dualsense();
       case GamepadProfileKind::switch_pro:
         return switch_pro();
+      case GamepadProfileKind::switch2_pro:
+        return switch2_pro();
     }
 
     return std::nullopt;
@@ -2184,6 +2217,7 @@ namespace lvh::profiles {
       dualshock4(),
       dualsense(),
       switch_pro(),
+      switch2_pro(),
     };
   }
 

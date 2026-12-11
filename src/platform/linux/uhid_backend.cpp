@@ -304,6 +304,8 @@ namespace lvh::detail {
         case xbox_one:
         case xbox_series:
           return true;
+        case switch2_pro:
+          return false;
         case switch_pro:
         case dualshock4:
         case dualsense:
@@ -333,6 +335,7 @@ namespace lvh::detail {
           return true;
         case generic:
         case xbox_360:
+        case switch2_pro:
           return false;
       }
 
@@ -391,6 +394,7 @@ namespace lvh::detail {
           return KEY_RECORD;
         case switch_pro:
           return BTN_Z;
+        case switch2_pro:
         case xbox_360:
         case xbox_one:
         case dualshock4:

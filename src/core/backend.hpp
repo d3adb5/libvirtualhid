@@ -508,6 +508,18 @@ namespace lvh::detail {
     virtual const BackendCapabilities &capabilities() const = 0;
 
     /**
+     * @brief Whether the backend can create virtual USB devices at all.
+     *
+     * The runtime refuses USB-only gamepad profiles on backends without such
+     * a transport. Backends that have one check its availability per device.
+     *
+     * @return True when the backend implements a virtual USB transport.
+     */
+    virtual bool implements_virtual_usb() const {
+      return false;
+    }
+
+    /**
      * @brief Create a backend gamepad device.
      *
      * @param id Runtime-assigned device id.

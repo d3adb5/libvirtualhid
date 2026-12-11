@@ -141,6 +141,8 @@ namespace lvh::tools::virtualhid_control {
         return profiles::dualsense();
       case switch_pro:
         return profiles::switch_pro();
+      case switch2_pro:
+        return profiles::switch2_pro();
     }
     return std::nullopt;
   }

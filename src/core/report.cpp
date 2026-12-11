@@ -18,6 +18,7 @@
 #include <utility>
 
 // local includes
+#include "shared/switch2_protocol.hpp"
 #include "shared/switch_pro_protocol.hpp"
 
 #include <libvirtualhid/report.hpp>
@@ -1331,6 +1332,8 @@ namespace lvh::reports {
           return pack_dualsense_input_report(profile, state);
         case switch_pro:
           return pack_switch_pro_input_report(profile, state);
+        case switch2_pro:
+          return detail::switch2::pack_unified_report(state, {});
         case generic:
           return pack_standard_gamepad_input_report(profile, state);
         case xbox_360:
@@ -1396,6 +1399,18 @@ namespace lvh::reports {
     if (profile.gamepad_kind == GamepadProfileKind::switch_pro) {
       append_switch_pro_outputs(report, outputs);
       if (!outputs.empty()) {
+        return outputs;
+      }
+    }
+
+    if (profile.gamepad_kind == GamepadProfileKind::switch2_pro) {
+      if (const auto rumble = detail::switch2::decode_rumble(report); rumble.has_value()) {
+        GamepadOutput output;
+        output.kind = GamepadOutputKind::rumble;
+        output.low_frequency_rumble = rumble->low_frequency;
+        output.high_frequency_rumble = rumble->high_frequency;
+        output.raw_report = report;
+        outputs.push_back(std::move(output));
         return outputs;
       }
     }

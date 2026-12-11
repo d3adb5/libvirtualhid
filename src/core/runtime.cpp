@@ -1321,6 +1321,12 @@ namespace lvh {
     if (const auto validation = validate_gamepad_options(options); !validation.ok()) {
       return {validation, nullptr};
     }
+    if (options.profile.gamepad_kind == GamepadProfileKind::switch2_pro && !state_->backend->implements_virtual_usb()) {
+      return {
+        OperationStatus::failure(ErrorCode::virtual_usb_unavailable, "this backend has no virtual USB transport"),
+        nullptr,
+      };
+    }
 
     const auto id = state_->with_lock([this]() {
       return state_->next_device_id++;

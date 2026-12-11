@@ -47,6 +47,7 @@ namespace lvh {
         case xbox_series:
         case dualsense:
         case switch_pro:
+        case switch2_pro:
           return true;
         case xbox_360:
         case xbox_one:

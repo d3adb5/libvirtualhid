@@ -105,6 +105,19 @@ namespace lvh::profiles {
   DeviceProfile switch_pro();
 
   /**
+   * @brief Create the wired Nintendo Switch 2 Pro Controller profile.
+   *
+   * SDL and Steam drive this controller over USB bulk transfers, so backends
+   * create it as a virtual USB device. Creation fails with
+   * `ErrorCode::virtual_usb_unavailable` where the host cannot attach one;
+   * consumers can fall back to `switch_pro()`. `paddle1` is GR and `paddle2`
+   * is GL; `misc1` is Capture.
+   *
+   * @return Switch 2 Pro Controller device profile.
+   */
+  DeviceProfile switch2_pro();
+
+  /**
    * @brief Create the generic keyboard profile.
    *
    * @return Generic keyboard device profile.

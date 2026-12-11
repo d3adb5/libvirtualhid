@@ -90,6 +90,7 @@ namespace lvh {
     support.supports_battery = profile.capabilities.supports_battery;
     support.supports_misc1_button = supports_common_misc1_button(profile.gamepad_kind);
     support.supports_touchpad_button = profile.capabilities.supports_touchpad;
+    support.supported_rear_paddle_count = std::min(profile.capabilities.rear_paddle_count, max_rear_paddle_count);
 
     return support;
   }

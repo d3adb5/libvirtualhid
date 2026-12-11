@@ -252,6 +252,9 @@ namespace lvh {
       if (options.profile.input_report_size == 0) {
         return OperationStatus::failure(invalid_argument, "device profile input report size must not be zero");
       }
+      if (options.profile.capabilities.rear_paddle_count > max_rear_paddle_count) {
+        return OperationStatus::failure(invalid_argument, "device profile declares more than four rear paddles");
+      }
 
       return OperationStatus::success();
     }
@@ -1332,6 +1335,8 @@ namespace lvh {
     if (backend_result.effective_profile.has_value()) {
       effective_options.profile = std::move(*backend_result.effective_profile);
     }
+    auto &paddles = effective_options.profile.capabilities.rear_paddle_count;
+    paddles = std::min(paddles, backend_result.rear_paddle_count);
 
     auto device = std::make_shared<detail::GamepadDevice>(
       id,

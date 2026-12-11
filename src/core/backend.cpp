@@ -148,8 +148,13 @@ namespace lvh::detail {
         return capabilities_;
       }
 
-      BackendGamepadCreationResult create_gamepad(DeviceId /*id*/, const CreateGamepadOptions & /*options*/) override {
-        return {OperationStatus::success(), std::make_unique<FakeGamepad>()};
+      BackendGamepadCreationResult create_gamepad(DeviceId /*id*/, const CreateGamepadOptions &options) override {
+        return {
+          OperationStatus::success(),
+          std::make_unique<FakeGamepad>(),
+          std::nullopt,
+          options.profile.capabilities.rear_paddle_count,
+        };
       }
 
       BackendKeyboardCreationResult create_keyboard(

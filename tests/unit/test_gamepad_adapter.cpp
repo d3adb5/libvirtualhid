@@ -249,6 +249,46 @@ TEST(GamepadAdapterTest, CachesAndSubmitsPartialUpdates) {
   EXPECT_EQ(runtime->active_device_count(), 0U);
 }
 
+TEST(GamepadAdapterTest, ReportsDeclaredRearPaddles) {
+  using enum lvh::GamepadButton;
+
+  auto profile = lvh::profiles::generic_gamepad();
+  profile.capabilities.rear_paddle_count = 2;
+  EXPECT_EQ(lvh::gamepad_profile_support(profile).supported_rear_paddle_count, 2U);
+  EXPECT_TRUE(lvh::supports_gamepad_button(profile, paddle1));
+  EXPECT_TRUE(lvh::supports_gamepad_button(profile, paddle2));
+  EXPECT_FALSE(lvh::supports_gamepad_button(profile, paddle3));
+  EXPECT_FALSE(lvh::supports_gamepad_button(profile, paddle4));
+
+  profile.capabilities.rear_paddle_count = 9;
+  EXPECT_EQ(lvh::gamepad_profile_support(profile).supported_rear_paddle_count, lvh::max_rear_paddle_count);
+  EXPECT_TRUE(lvh::supports_gamepad_button(profile, paddle4));
+
+  auto keyboard = lvh::profiles::keyboard();
+  keyboard.capabilities.rear_paddle_count = 4;
+  EXPECT_EQ(lvh::gamepad_profile_support(keyboard).supported_rear_paddle_count, 0U);
+}
+
+TEST(GamepadAdapterTest, SubmitsDeclaredRearPaddles) {
+  auto runtime = lvh::Runtime::create();
+
+  lvh::CreateGamepadOptions options;
+  options.profile = lvh::profiles::generic_gamepad();
+  options.profile.capabilities.rear_paddle_count = 4;
+  options.metadata.stable_id = "generic-paddles-0";
+
+  auto created = lvh::GamepadStateAdapter::create(*runtime, options);
+  ASSERT_TRUE(created) << created.status.message();
+  auto &adapter = *created.adapter;
+  EXPECT_EQ(adapter.support().supported_rear_paddle_count, 4U);
+
+  for (const auto paddle : {lvh::GamepadButton::paddle1, lvh::GamepadButton::paddle4}) {
+    EXPECT_TRUE(adapter.set_button(paddle, true).ok());
+    EXPECT_TRUE(adapter.gamepad()->last_submitted_state().buttons.test(paddle));
+  }
+  EXPECT_TRUE(adapter.close().ok());
+}
+
 TEST(GamepadAdapterTest, RejectsUnsupportedPartialUpdates) {
   auto runtime = lvh::Runtime::create();
 

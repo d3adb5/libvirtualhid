@@ -247,6 +247,22 @@ TEST(RuntimeTest, CreatesSubmitsAndClosesGamepad) {
   EXPECT_EQ(created.gamepad->submit(state).code(), lvh::ErrorCode::device_closed);
 }
 
+TEST(RuntimeTest, ValidatesAndKeepsDeclaredRearPaddles) {
+  auto runtime = lvh::Runtime::create();
+  auto profile = lvh::profiles::xbox_series();
+
+  profile.capabilities.rear_paddle_count = lvh::max_rear_paddle_count + 1U;
+  EXPECT_EQ(runtime->create_gamepad(profile).status.code(), lvh::ErrorCode::invalid_argument);
+  EXPECT_EQ(runtime->active_device_count(), 0U);
+
+  profile.capabilities.rear_paddle_count = 3;
+  auto created = runtime->create_gamepad(profile);
+  ASSERT_TRUE(created) << created.status.message();
+  EXPECT_EQ(created.gamepad->profile().capabilities.rear_paddle_count, 3U);
+  EXPECT_EQ(lvh::profiles::xbox_series().capabilities.rear_paddle_count, 0U);
+  EXPECT_TRUE(created.gamepad->close().ok());
+}
+
 TEST(RuntimeTest, DispatchesOutputCallback) {
   auto runtime = lvh::Runtime::create();
   auto created = runtime->create_gamepad(lvh::profiles::dualsense());

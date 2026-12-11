@@ -261,6 +261,11 @@ namespace lvh {
   };
 
   /**
+   * @brief Largest rear paddle count a gamepad profile can declare.
+   */
+  inline constexpr std::uint8_t max_rear_paddle_count = 4;
+
+  /**
    * @brief Optional behavior advertised by a gamepad profile.
    */
   struct GamepadProfileCapabilities {
@@ -303,6 +308,16 @@ namespace lvh {
      * @brief Whether the profile supports player indicator LED output.
      */
     bool supports_player_leds = false;
+
+    /**
+     * @brief Number of rear paddle buttons carried by the profile, up to `max_rear_paddle_count`.
+     *
+     * Paddles fill `GamepadButton::paddle1` to `paddle4` in order: upper right,
+     * upper left, lower right, lower left. A backend that cannot carry all
+     * requested paddles lowers this count in the created device's effective
+     * profile, so query `Gamepad::profile()` after creation.
+     */
+    std::uint8_t rear_paddle_count = 0;
   };
 
   /**

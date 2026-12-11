@@ -67,6 +67,9 @@ namespace lvh {
 
     /**
      * @brief Number of rear paddle buttons exposed by the profile.
+     *
+     * Read from `GamepadProfileCapabilities::rear_paddle_count`. Logical
+     * buttons `paddle1` up to this count are accepted.
      */
     std::uint8_t supported_rear_paddle_count = 0;
 

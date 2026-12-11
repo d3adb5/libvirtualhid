@@ -348,6 +348,14 @@ namespace lvh::detail {
     std::optional<DeviceProfile> effective_profile = std::nullopt;
 
     /**
+     * @brief Rear paddles the backend device carries.
+     *
+     * The runtime lowers the effective profile's `rear_paddle_count` to this
+     * value, so backends that do not set it expose no paddles.
+     */
+    std::uint8_t rear_paddle_count = 0;
+
+    /**
      * @brief Check whether creation succeeded.
      *
      * @return `true` when creation succeeded.

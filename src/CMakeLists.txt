@@ -58,7 +58,8 @@ function(libvirtualhid_add_library target_name)
 
         target_sources(${target_name}
           PRIVATE
-          "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/platform/linux/uhid_backend.cpp")
+          "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/platform/linux/uhid_backend.cpp"
+          "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/platform/linux/usbip_device.cpp")
         target_link_libraries(${target_name}
           PUBLIC
           Threads::Threads

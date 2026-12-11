@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // platform includes
@@ -617,6 +618,71 @@ TEST_F(LinuxBackendTest, PipeBackedUinputGamepadsUseCanonicalLinuxEvents) {
     EXPECT_EQ(event_value(EV_ABS, ABS_Z), lvh::reports::normalize_trigger(0.25F));
     EXPECT_EQ(event_value(EV_ABS, ABS_RZ), lvh::reports::normalize_trigger(0.75F));
   }
+}
+
+TEST_F(LinuxBackendTest, UinputGamepadsDeclareAndEmitRearPaddlesAsGripButtons) {
+  using enum lvh::GamepadButton;
+  using enum lvh::GamepadProfileKind;
+
+  constexpr std::array paddle_codes {
+    std::pair {paddle1, BTN_GRIPR},
+    std::pair {paddle2, BTN_GRIPL},
+    std::pair {paddle3, BTN_GRIPR2},
+    std::pair {paddle4, BTN_GRIPL2},
+  };
+  const auto has_key = [](const lvh::detail::test::LinuxLibevdevCreationResult &result, int code) {
+    return std::ranges::any_of(result.event_codes, [code](const auto &event_code) {
+      return event_code.type == EV_KEY && std::cmp_equal(event_code.code, code);
+    });
+  };
+
+  for (const auto kind : {generic, xbox_360, xbox_one, xbox_series}) {
+    SCOPED_TRACE(static_cast<int>(kind));
+    const auto plain = lvh::detail::test::linux_uinput_create_fake_gamepad(kind);
+    ASSERT_TRUE(plain.status.ok()) << plain.status.message();
+    for (const auto &[button, code] : paddle_codes) {
+      EXPECT_FALSE(has_key(plain, code)) << code;
+    }
+
+    const auto two = lvh::detail::test::linux_uinput_create_fake_paddle_gamepad(kind, 2);
+    ASSERT_TRUE(two.status.ok()) << two.status.message();
+    EXPECT_TRUE(has_key(two, BTN_GRIPR));
+    EXPECT_TRUE(has_key(two, BTN_GRIPL));
+    EXPECT_FALSE(has_key(two, BTN_GRIPR2));
+    EXPECT_FALSE(has_key(two, BTN_GRIPL2));
+
+    for (const auto &[button, code] : paddle_codes) {
+      lvh::GamepadState state;
+      state.buttons.set(button);
+      const auto result = lvh::detail::test::linux_uinput_paddle_gamepad_submit_pipe(kind, 4, state);
+      ASSERT_TRUE(result.status.ok()) << result.status.message();
+      const auto pressed = pressed_key_codes(result.events);
+      ASSERT_EQ(pressed.size(), 1U);
+      EXPECT_EQ(pressed.front(), code);
+    }
+
+    lvh::GamepadState undeclared;
+    undeclared.buttons.set(paddle1);
+    const auto ignored = lvh::detail::test::linux_uinput_gamepad_submit_pipe(kind, undeclared);
+    ASSERT_TRUE(ignored.status.ok()) << ignored.status.message();
+    EXPECT_TRUE(pressed_key_codes(ignored.events).empty());
+  }
+}
+
+TEST_F(LinuxBackendTest, UinputGamepadsReportTheirRearPaddlesToTheRuntime) {
+  lvh::CreateGamepadOptions options;
+  options.profile = lvh::profiles::xbox_360();
+  options.profile.capabilities.rear_paddle_count = 4;
+  const auto xbox_360 = lvh::detail::test::linux_backend_fake_gamepad_rear_paddles(options);
+  ASSERT_TRUE(xbox_360.status.ok()) << xbox_360.status.message();
+  EXPECT_EQ(xbox_360.rear_paddle_count, 4U);
+
+  options.profile = lvh::profiles::xbox_series();
+  options.profile.capabilities.rear_paddle_count = 2;
+  options.prefer_input_events = true;
+  const auto xbox_series = lvh::detail::test::linux_backend_fake_gamepad_rear_paddles(options);
+  ASSERT_TRUE(xbox_series.status.ok()) << xbox_series.status.message();
+  EXPECT_EQ(xbox_series.rear_paddle_count, 2U);
 }
 
 TEST_F(LinuxBackendTest, UinputGamepadsOnlyEmitChangedButtonsAndAxes) {

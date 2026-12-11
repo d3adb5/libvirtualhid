@@ -901,7 +901,8 @@ namespace lvh::detail::test {
       int fd,
       DeviceType device_type,
       std::optional<GamepadProfileKind> gamepad_kind = std::nullopt,
-      UinputMouseDeviceKind mouse_kind = UinputMouseDeviceKind::relative
+      UinputMouseDeviceKind mouse_kind = UinputMouseDeviceKind::relative,
+      std::uint8_t rear_paddle_count = 0
     ) {
       switch (device_type) {
         case DeviceType::keyboard:
@@ -943,7 +944,8 @@ namespace lvh::detail::test {
           {
             CreateGamepadOptions options;
             options.profile = gamepad_kind ? *profiles::gamepad_profile(*gamepad_kind) : profile_for_uinput_device_type(device_type);
-            UinputGamepad gamepad {fd, options.profile.gamepad_kind};
+            options.profile.capabilities.rear_paddle_count = rear_paddle_count;
+            UinputGamepad gamepad {fd, options.profile.gamepad_kind, rear_paddle_count};
             return gamepad.create(1, options);
           }
       }
@@ -956,7 +958,8 @@ namespace lvh::detail::test {
       DeviceType device_type,
       ConfigureFailure configure_failure,
       std::optional<GamepadProfileKind> gamepad_kind = std::nullopt,
-      UinputMouseDeviceKind mouse_kind = UinputMouseDeviceKind::relative
+      UinputMouseDeviceKind mouse_kind = UinputMouseDeviceKind::relative,
+      std::uint8_t rear_paddle_count = 0
     ) {
       LinuxTestSyscalls syscalls;
       syscalls.override_libevdev = true;
@@ -970,7 +973,7 @@ namespace lvh::detail::test {
         return result;
       }
 
-      result.status = create_uinput_device_by_type(fd, device_type, gamepad_kind, mouse_kind);
+      result.status = create_uinput_device_by_type(fd, device_type, gamepad_kind, mouse_kind, rear_paddle_count);
       if (!syscalls.libevdev_devices.empty()) {
         const auto &device = syscalls.libevdev_devices.back();
         result.name = device.name;
@@ -1308,6 +1311,14 @@ namespace lvh::detail::test {
   }
 
   LinuxInputSubmissionResult linux_uinput_gamepad_submit_pipe(GamepadProfileKind kind, const GamepadState &state) {
+    return linux_uinput_paddle_gamepad_submit_pipe(kind, 0, state);
+  }
+
+  LinuxInputSubmissionResult linux_uinput_paddle_gamepad_submit_pipe(
+    GamepadProfileKind kind,
+    std::uint8_t rear_paddle_count,
+    const GamepadState &state
+  ) {
     std::array<int, 2> descriptors {-1, -1};
     if (::pipe(descriptors.data()) != 0) {
       return {system_error_status(ErrorCode::backend_failure, "failed to create pipe", errno), {}};
@@ -1320,7 +1331,7 @@ namespace lvh::detail::test {
       return {OperationStatus::failure(ErrorCode::unsupported_profile, "unknown gamepad profile"), {}};
     }
 
-    UinputGamepad gamepad {descriptors[1], kind};
+    UinputGamepad gamepad {descriptors[1], kind, rear_paddle_count};
     auto status = gamepad.submit(state, reports::pack_input_report(*profile, state));
     static_cast<void>(gamepad.close());
     auto records = read_input_events_until_eof(descriptors[0]);
@@ -3348,6 +3359,30 @@ namespace lvh::detail::test {
 
   LinuxLibevdevCreationResult linux_uinput_create_fake_gamepad(GamepadProfileKind kind) {
     return create_fake_libevdev_gamepad(kind);
+  }
+
+  LinuxLibevdevCreationResult linux_uinput_create_fake_paddle_gamepad(GamepadProfileKind kind, std::uint8_t rear_paddle_count) {
+    return create_fake_libevdev_device(
+      DeviceType::gamepad,
+      keep_fake_libevdev_successful,
+      kind,
+      UinputMouseDeviceKind::relative,
+      rear_paddle_count
+    );
+  }
+
+  LinuxBackendGamepadPaddleResult linux_backend_fake_gamepad_rear_paddles(const CreateGamepadOptions &options) {
+    LinuxTestSyscalls syscalls;
+    enable_fake_device_syscalls(syscalls);
+    ScopedLinuxTestSyscalls scoped_syscalls {syscalls};
+
+    LinuxUhidBackend backend;
+    auto created = backend.create_gamepad(1, options);
+    LinuxBackendGamepadPaddleResult result {created.status, created.rear_paddle_count};
+    if (created) {
+      static_cast<void>(created.gamepad->close());
+    }
+    return result;
   }
 
   OperationStatus linux_uinput_create_fake_libevdev_allocation_failure(DeviceType device_type) {

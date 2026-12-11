@@ -41,6 +41,13 @@
 #endif
 #include <linux/input.h>
 #include <linux/uinput.h>
+// Rear grip buttons, documented in Linux 6.17's gamepad.rst; older headers lack the names.
+#ifndef BTN_GRIPL
+  #define BTN_GRIPL 0x224
+  #define BTN_GRIPR 0x225
+  #define BTN_GRIPL2 0x226
+  #define BTN_GRIPR2 0x227
+#endif
 #if defined(__linux__)
   #include <linux/uhid.h>
 #endif
@@ -394,6 +401,23 @@ namespace lvh::detail {
       }
 
       return std::nullopt;
+    }
+
+    /**
+     * @brief Linux grip buttons for the logical rear paddles, in `paddle1` to `paddle4` order.
+     *
+     * xpad reports Xbox Elite paddles P1-P4 as these codes, and SDL maps them
+     * to its right/left paddles for any vendor.
+     */
+    constexpr std::array uinput_paddle_buttons {
+      std::pair {GamepadButton::paddle1, BTN_GRIPR},
+      std::pair {GamepadButton::paddle2, BTN_GRIPL},
+      std::pair {GamepadButton::paddle3, BTN_GRIPR2},
+      std::pair {GamepadButton::paddle4, BTN_GRIPL2},
+    };
+
+    std::span<const std::pair<GamepadButton, int>> uinput_paddle_map(std::uint8_t rear_paddle_count) {
+      return std::span {uinput_paddle_buttons}.first(std::min<std::size_t>(rear_paddle_count, uinput_paddle_buttons.size()));
     }
 
     bool uses_sparse_uinput_button_slots(GamepadProfileKind kind) {
@@ -1632,7 +1656,7 @@ namespace lvh::detail {
       return enable_evdev_type(device, EV_FF, "gamepad force-feedback events");
     }
 
-    OperationStatus configure_evdev_gamepad_buttons(libevdev *device, GamepadProfileKind profile_kind) {
+    OperationStatus configure_evdev_gamepad_buttons(libevdev *device, GamepadProfileKind profile_kind, std::uint8_t rear_paddle_count) {
       constexpr std::array active_buttons {
         BTN_SOUTH,
         BTN_EAST,
@@ -1671,6 +1695,11 @@ namespace lvh::detail {
       }
       if (const auto misc1_button = uinput_misc1_button(profile_kind); misc1_button.has_value()) {
         if (const auto status = enable_evdev_code(device, EV_KEY, *misc1_button, "gamepad auxiliary button"); !status.ok()) {
+          return status;
+        }
+      }
+      for (const auto &[button, code] : uinput_paddle_map(rear_paddle_count)) {
+        if (const auto status = enable_evdev_code(device, EV_KEY, code, "gamepad rear paddle"); !status.ok()) {
           return status;
         }
       }
@@ -1723,7 +1752,8 @@ namespace lvh::detail {
       if (const auto status = configure_evdev_gamepad_event_types(device, supports_rumble); !status.ok()) {
         return status;
       }
-      if (const auto status = configure_evdev_gamepad_buttons(device, profile.gamepad_kind); !status.ok()) {
+      const auto paddles = profile.capabilities.rear_paddle_count;
+      if (const auto status = configure_evdev_gamepad_buttons(device, profile.gamepad_kind, paddles); !status.ok()) {
         return status;
       }
       if (const auto status = configure_evdev_gamepad_axes(device, profile.gamepad_kind); !status.ok()) {
@@ -3070,15 +3100,19 @@ namespace lvh::detail {
      */
     class UinputGamepad final: public BackendGamepad, private UinputDevice {
     public:
-      UinputGamepad(int file_descriptor, GamepadProfileKind profile_kind):
+      UinputGamepad(int file_descriptor, GamepadProfileKind profile_kind, std::uint8_t rear_paddle_count = 0):
           UinputDevice {file_descriptor},
-          profile_kind_ {profile_kind} {}
+          profile_kind_ {profile_kind},
+          rear_paddle_count_ {rear_paddle_count} {}
 
       ~UinputGamepad() override = default;
 
       OperationStatus create(DeviceId id, const CreateGamepadOptions &options) {
         if (options.profile.gamepad_kind != profile_kind_ || !uses_uinput_gamepad_profile(profile_kind_)) {
           return OperationStatus::failure(ErrorCode::unsupported_profile, "gamepad profile is not supported through uinput");
+        }
+        if (options.profile.capabilities.rear_paddle_count != rear_paddle_count_) {
+          return OperationStatus::failure(ErrorCode::invalid_argument, "uinput gamepad rear paddle count does not match its profile");
         }
 
         device_name_ = options.profile.name;
@@ -3204,6 +3238,11 @@ namespace lvh::detail {
         }
         if (const auto misc1_button = uinput_misc1_button(profile_kind_); misc1_button.has_value()) {
           if (const auto status = emit_state_event(EV_KEY, *misc1_button, buttons.test(misc1) ? 1 : 0); !status.ok()) {
+            return status;
+          }
+        }
+        for (const auto &[button, code] : uinput_paddle_map(rear_paddle_count_)) {
+          if (const auto status = emit_state_event(EV_KEY, static_cast<std::uint16_t>(code), buttons.test(button) ? 1 : 0); !status.ok()) {
             return status;
           }
         }
@@ -3528,6 +3567,7 @@ namespace lvh::detail {
 
       std::string device_name_;
       GamepadProfileKind profile_kind_;
+      std::uint8_t rear_paddle_count_ = 0;
       std::atomic_bool running_ = false;
       std::mutex submit_mutex_;
       std::map<std::pair<std::uint16_t, std::uint16_t>, std::int32_t> emitted_values_;
@@ -4110,7 +4150,8 @@ namespace lvh::detail {
             return {system_error_status(ErrorCode::backend_unavailable, "failed to open uinput device", errno), nullptr};
           }
 
-          auto gamepad = std::make_unique<UinputGamepad>(fd, options.profile.gamepad_kind);
+          const auto paddles = options.profile.capabilities.rear_paddle_count;
+          auto gamepad = std::make_unique<UinputGamepad>(fd, options.profile.gamepad_kind, paddles);
           if (const auto status = gamepad->create(id, options); !status.ok()) {
             static_cast<void>(gamepad->close());
             return {status, nullptr};
@@ -4119,6 +4160,7 @@ namespace lvh::detail {
             OperationStatus::success(),
             std::move(gamepad),
             effective_uinput_profile(options.profile),
+            paddles,
           };
         }
 

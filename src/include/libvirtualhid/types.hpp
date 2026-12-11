@@ -315,7 +315,10 @@ namespace lvh {
      * Paddles fill `GamepadButton::paddle1` to `paddle4` in order: upper right,
      * upper left, lower right, lower left. A backend that cannot carry all
      * requested paddles lowers this count in the created device's effective
-     * profile, so query `Gamepad::profile()` after creation.
+     * profile, so query `Gamepad::profile()` after creation. Linux carries
+     * them on uinput gamepads (generic, Xbox 360, and Xbox One or Series with
+     * `prefer_input_events`) as `BTN_GRIPR`, `BTN_GRIPL`, `BTN_GRIPR2`, and
+     * `BTN_GRIPL2`.
      */
     std::uint8_t rear_paddle_count = 0;
   };

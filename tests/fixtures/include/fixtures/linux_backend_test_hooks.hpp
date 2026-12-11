@@ -439,6 +439,14 @@ namespace lvh::detail::test {
   };
 
   /**
+   * @brief Rear paddles a Linux backend gamepad reports carrying.
+   */
+  struct LinuxBackendGamepadPaddleResult {
+    OperationStatus status;  ///< Backend creation status.
+    std::uint8_t rear_paddle_count = 0;  ///< Paddles the backend reports carrying.
+  };
+
+  /**
    * @brief Result from creating each Linux backend device through fake syscalls.
    */
   struct LinuxBackendFakeCreationResult {
@@ -969,6 +977,20 @@ namespace lvh::detail::test {
    * @return Submission status and captured input events.
    */
   LinuxInputSubmissionResult linux_uinput_gamepad_submit_pipe(GamepadProfileKind kind, const GamepadState &state);
+
+  /**
+   * @brief Submit normalized state through a pipe-backed uinput gamepad with rear paddles.
+   *
+   * @param kind Gamepad profile kind.
+   * @param rear_paddle_count Rear paddles the gamepad carries.
+   * @param state Gamepad state to submit.
+   * @return Submission status and captured input events.
+   */
+  LinuxInputSubmissionResult linux_uinput_paddle_gamepad_submit_pipe(
+    GamepadProfileKind kind,
+    std::uint8_t rear_paddle_count,
+    const GamepadState &state
+  );
 
   /**
    * @brief Send an initial state, identical frames, and button/axis changes.
@@ -1530,6 +1552,23 @@ namespace lvh::detail::test {
    * @return Recorded fake libevdev construction result.
    */
   LinuxLibevdevCreationResult linux_uinput_create_fake_gamepad(GamepadProfileKind kind);
+
+  /**
+   * @brief Create a uinput gamepad with rear paddles through the fake libevdev recorder.
+   *
+   * @param kind Gamepad profile kind to create.
+   * @param rear_paddle_count Rear paddles declared by the profile.
+   * @return Recorded fake libevdev construction result.
+   */
+  LinuxLibevdevCreationResult linux_uinput_create_fake_paddle_gamepad(GamepadProfileKind kind, std::uint8_t rear_paddle_count);
+
+  /**
+   * @brief Create a gamepad through the Linux backend using fake successful syscalls.
+   *
+   * @param options Gamepad creation options.
+   * @return Creation status and the rear paddle count the backend reports.
+   */
+  LinuxBackendGamepadPaddleResult linux_backend_fake_gamepad_rear_paddles(const CreateGamepadOptions &options);
 
   /**
    * @brief Try creating a uinput device while fake libevdev allocation fails.

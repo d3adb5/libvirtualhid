@@ -4,11 +4,13 @@
  */
 
 // standard includes
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
 #include <span>
+#include <string>
 #include <vector>
 
 // local includes
@@ -318,4 +320,281 @@ TEST(Switch2ReportTest, LeavesOtherOutputReportsRaw) {
   other[0] = 0x03;
   const auto output = lvh::reports::parse_output_report(lvh::profiles::switch2_pro(), other);
   EXPECT_EQ(output.kind, lvh::GamepadOutputKind::raw_report);
+}
+
+namespace {
+  using Bytes = std::vector<std::uint8_t>;
+
+  Bytes request(std::uint8_t command, std::uint8_t subcommand, const Bytes &data = {}) {
+    Bytes bytes {command, 0x91, 0x00, subcommand, 0x00, static_cast<std::uint8_t>(data.size()), 0x00, 0x00};
+    bytes.insert(bytes.end(), data.begin(), data.end());
+    return bytes;
+  }
+
+  // SDL's RecvBulkData: 64-byte reads until a short one or `size` bytes.
+  Bytes read_reply(switch2::Controller &controller, std::size_t size) {
+    Bytes reply;
+    while (reply.size() < size) {
+      const auto want = std::min<std::size_t>(64, size - reply.size());
+      const auto chunk = controller.next_reply(want);
+      if (!chunk) {
+        break;
+      }
+      reply.insert(reply.end(), chunk->begin(), chunk->end());
+      if (chunk->size() < want) {
+        break;
+      }
+    }
+    return reply;
+  }
+
+  Bytes transact(switch2::Controller &controller, const Bytes &bytes, std::size_t size = 64) {
+    static_cast<void>(controller.receive(bytes));
+    return read_reply(controller, size);
+  }
+
+  // SDL's ReadFlashBlock: 0x40 bytes from `address`, data at +0x10 of a 0x50-byte reply.
+  Bytes read_block(switch2::Controller &controller, std::uint32_t address) {
+    Bytes data(8, 0);
+    for (std::size_t index = 0; index < 4U; ++index) {
+      data[4 + index] = static_cast<std::uint8_t>(address >> (8U * index));
+    }
+    return transact(controller, request(0x02, 0x01, data), 0x50);
+  }
+
+  // SDL_hidapi_switch2.c InitUSB, after the flash reads.
+  const std::vector<Bytes> &sdl_init_sequence() {
+    static const std::vector<Bytes> sequence {
+      request(0x07, 0x01),
+      request(0x0C, 0x02, {0x27, 0, 0, 0}),
+      request(0x11, 0x01),
+      request(0x0A, 0x08, {0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x35, 0x00, 0x46, 0, 0, 0, 0, 0, 0, 0, 0}),
+      request(0x0C, 0x04, {0x27, 0, 0, 0}),
+      request(0x01, 0x0C),
+      request(0x01, 0x01),
+      request(0x08, 0x02, {0x01, 0, 0, 0}),
+      request(0x03, 0x0A, {0x05, 0, 0, 0}),
+      request(0x03, 0x0D, {0x01, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}),
+    };
+    return sequence;
+  }
+}  // namespace
+
+TEST(Switch2ControllerTest, ServesSdlFlashReads) {
+  switch2::Controller controller {"HEJ7000000042"};
+
+  const auto identity = read_block(controller, 0x13000);
+  ASSERT_EQ(identity.size(), 0x50U);
+  EXPECT_EQ(Bytes(identity.begin(), identity.begin() + 8), (Bytes {0x02, 0x01, 0x00, 0x01, 0x00, 0xF8, 0x00, 0x00}));
+  EXPECT_EQ(identity[8], 0x40U);
+  EXPECT_EQ(read_u32(identity, 12), 0x13000U);
+  EXPECT_EQ(std::string(reinterpret_cast<const char *>(&identity[0x12])), "HEJ7000000042");
+  EXPECT_EQ(identity[0x10 + 0x12] | (identity[0x10 + 0x13] << 8U), 0x057E);
+  EXPECT_EQ(identity[0x10 + 0x14] | (identity[0x10 + 0x15] << 8U), 0x2069);
+
+  for (const std::uint32_t address : {0x13080U, 0x130C0U}) {
+    const auto block = read_block(controller, address);
+    const auto *calibration = &block[0x10 + 0x28];
+    // SDL ParseStickCalibration: neutral, max and min, X then Y, 12 bits each.
+    EXPECT_EQ(calibration[0] | ((calibration[1] & 0x0F) << 8U), 2048);
+    EXPECT_EQ((calibration[1] >> 4U) | (calibration[2] << 4U), 2048);
+    EXPECT_EQ(calibration[3] | ((calibration[4] & 0x0F) << 8U), 2047);
+    EXPECT_EQ((calibration[4] >> 4U) | (calibration[5] << 4U), 2047);
+    EXPECT_EQ(calibration[6] | ((calibration[7] & 0x0F) << 8U), 2047);
+    EXPECT_EQ((calibration[7] >> 4U) | (calibration[8] << 4U), 2047);
+  }
+
+  const auto gyro_bias = read_block(controller, 0x13040);
+  const auto accel_bias = read_block(controller, 0x13100);
+  for (std::size_t offset = 0; offset < 12U; ++offset) {
+    EXPECT_EQ(gyro_bias[0x10 + 4 + offset], 0U);
+    EXPECT_EQ(accel_bias[0x10 + 12 + offset], 0U);
+  }
+
+  for (const std::uint32_t address : {0x1FC040U, 0x1FC080U}) {
+    const auto user = read_block(controller, address);
+    EXPECT_FALSE(user[0x10] == 0xB2 && user[0x11] == 0xA1) << "no user calibration magic";
+  }
+  EXPECT_FALSE(controller.next_reply(64).has_value());
+}
+
+TEST(Switch2ControllerTest, ServesHidSwitch2MemoryReads) {
+  switch2::Controller controller {"HEJ7000000042"};
+
+  const auto serial = transact(controller, request(0x02, 0x04, {0x10, 0x7E, 0, 0, 0x02, 0x30, 0x01, 0x00}));
+  ASSERT_EQ(serial.size(), 32U);
+  EXPECT_EQ(serial[8], 0x10U);
+  EXPECT_EQ(std::string(reinterpret_cast<const char *>(&serial[16]), 13), "HEJ7000000042");
+
+  const auto calibration = transact(controller, request(0x02, 0x04, {0x09, 0x7E, 0, 0, 0xA8, 0x30, 0x01, 0x00}));
+  ASSERT_EQ(calibration.size(), 25U);
+  EXPECT_EQ(calibration[16], 0x00U);
+  EXPECT_EQ(calibration[17], 0x08U);
+
+  const auto capped = transact(controller, request(0x02, 0x04, {0xFF, 0x7E, 0, 0, 0x00, 0x30, 0x01, 0x00}), 0x100);
+  EXPECT_EQ(capped.size(), 16U + 0x50U);
+}
+
+TEST(Switch2ControllerTest, KeepsFlashWritesAcrossResets) {
+  switch2::Controller controller {"HEJ7000000042"};
+  Bytes data {0x00, 0x00, 0x00, 0x00, 0x40, 0xC0, 0x1F, 0x00, 0xB2, 0xA1};
+
+  const auto ack = transact(controller, request(0x02, 0x05, data));
+  EXPECT_EQ(ack.size(), 16U);
+  controller.reset();
+
+  const auto block = read_block(controller, 0x1FC040);
+  EXPECT_EQ(block[0x10], 0xB2U);
+  EXPECT_EQ(block[0x11], 0xA1U);
+}
+
+TEST(Switch2ControllerTest, SplitsRepliesAcrossTransfersAndJoinsSplitCommands) {
+  switch2::Controller controller {"HEJ7000000042"};
+  const auto command = request(0x02, 0x01, {0, 0, 0, 0, 0x00, 0x30, 0x01, 0x00});
+
+  EXPECT_TRUE(controller.receive(std::span(command).first(5)).empty());
+  EXPECT_FALSE(controller.next_reply(64).has_value());
+  static_cast<void>(controller.receive(std::span(command).subspan(5)));
+
+  const auto first = controller.next_reply(64);
+  const auto second = controller.next_reply(64);
+  ASSERT_TRUE(first && second);
+  EXPECT_EQ(first->size(), 64U);
+  EXPECT_EQ(second->size(), 16U);
+  EXPECT_FALSE(controller.next_reply(64).has_value());
+  EXPECT_FALSE(controller.next_reply(0).has_value());
+}
+
+TEST(Switch2ControllerTest, SdlInitSelectsTheUnifiedReportWithMotion) {
+  switch2::Controller controller {"HEJ7000000042"};
+  EXPECT_FALSE(controller.reporting());
+
+  for (const auto &command : sdl_init_sequence()) {
+    const auto events = controller.receive(command);
+    EXPECT_TRUE(events.empty()) << "command " << int {command[0]} << "/" << int {command[3]} << " reported";
+    const auto reply = read_reply(controller, 0x40);
+    ASSERT_GE(reply.size(), 8U);
+    EXPECT_EQ(reply[0], command[0]);
+    EXPECT_EQ(reply[1], 0x01U);
+    EXPECT_EQ(reply[3], command[3]);
+  }
+
+  EXPECT_TRUE(controller.reporting());
+  EXPECT_EQ(controller.report_id(), 0x05U);
+  EXPECT_EQ(controller.features(), 0x27U);
+
+  lvh::GamepadState state;
+  state.buttons.set(lvh::GamepadButton::paddle1);
+  const auto first = controller.next_report(state, 4000);
+  const auto second = controller.next_report(state, 8000);
+  EXPECT_EQ(first[0], 0x05U);
+  EXPECT_EQ(read_u32(second, 1), read_u32(first, 1) + 1U);
+  EXPECT_EQ(read_u32(second, 0x2B), 8000U);
+  EXPECT_EQ(second[8], 0x01U);
+
+  // SDL turns motion off when the game doesn't use sensors: 0x0C/0x04 with 0x23.
+  const auto sensors_off = transact(controller, request(0x0C, 0x04, {0x23, 0, 0, 0}), 12);
+  EXPECT_EQ(sensors_off.size(), 12U);
+  EXPECT_EQ(controller.features(), 0x23U);
+  EXPECT_EQ(read_u32(controller.next_report(state, 12000), 0x2B), 0U);
+
+  static_cast<void>(transact(controller, request(0x0C, 0x05, {0x20, 0, 0, 0})));
+  EXPECT_EQ(controller.features(), 0x03U);
+  static_cast<void>(transact(controller, request(0x0C, 0x03, {0x01, 0, 0, 0})));
+  static_cast<void>(transact(controller, request(0x0C, 0x04, {0x27, 0, 0, 0})));
+  EXPECT_EQ(controller.features(), 0x26U);
+}
+
+TEST(Switch2ControllerTest, StartWithoutSelectionUsesTheProReport) {
+  switch2::Controller controller {"HEJ7000000042"};
+  const auto start = request(0x03, 0x0D, {0x01, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF});
+
+  const auto reply = transact(controller, start);
+  EXPECT_EQ(reply, (Bytes {0x03, 0x01, 0x00, 0x0D, 0x00, 0xF8, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00}));
+  EXPECT_EQ(controller.report_id(), 0x09U);
+  EXPECT_EQ(controller.next_report({}, 0)[0], 0x09U);
+
+  static_cast<void>(transact(controller, request(0x03, 0x0A, {0x05, 0, 0, 0})));
+  static_cast<void>(transact(controller, start));
+  EXPECT_EQ(controller.report_id(), 0x05U);
+  // The selection was used up by that start: a later plain start (hid-switch2 after SDL let go) resets it.
+  static_cast<void>(transact(controller, start));
+  EXPECT_EQ(controller.report_id(), 0x09U);
+
+  controller.reset();
+  EXPECT_FALSE(controller.reporting());
+  EXPECT_EQ(controller.features(), 0U);
+}
+
+TEST(Switch2ControllerTest, ReportsPlayerLeds) {
+  switch2::Controller controller {"HEJ7000000042"};
+
+  struct Case {
+    Bytes command;
+    std::uint8_t pattern;
+  };
+
+  const std::vector<Case> cases {
+    {request(0x09, 0x07, {0x03, 0, 0, 0, 0, 0, 0, 0}), 0x03},
+    {request(0x09, 0x02), 0x02},
+    {request(0x09, 0x05), 0x0F},
+    {request(0x09, 0x06), 0x00},
+    {request(0x09, 0x08, {0x09, 0, 0, 0}), 0x09},
+  };
+  for (const auto &test_case : cases) {
+    const auto events = controller.receive(test_case.command);
+    ASSERT_EQ(events.size(), 1U);
+    EXPECT_EQ(events[0].kind, switch2::CommandEvent::Kind::player_leds);
+    EXPECT_EQ(events[0].player_leds, test_case.pattern);
+    EXPECT_EQ(read_reply(controller, 8).size(), 8U) << "fits SDL's 8-byte LED reply buffer";
+  }
+}
+
+TEST(Switch2ControllerTest, AcknowledgesAndReportsUnknownCommands) {
+  switch2::Controller controller {"HEJ7000000042"};
+
+  const auto events = controller.receive(request(0x1A, 0x02, {1, 2, 3}));
+  ASSERT_EQ(events.size(), 1U);
+  EXPECT_EQ(events[0].kind, switch2::CommandEvent::Kind::unhandled);
+  EXPECT_EQ(events[0].command, 0x1AU);
+  EXPECT_EQ(events[0].subcommand, 0x02U);
+  EXPECT_EQ(events[0].length, 3U);
+  EXPECT_EQ(read_reply(controller, 64), (Bytes {0x1A, 0x01, 0x00, 0x02, 0x00, 0xF8, 0x00, 0x00}));
+
+  // Over Bluetooth transport the acknowledgement differs.
+  auto bluetooth = request(0x0B, 0x04);
+  bluetooth[2] = 0x01;
+  EXPECT_EQ(controller.receive(bluetooth).size(), 1U);
+  const auto reply = read_reply(controller, 64);
+  EXPECT_EQ(reply[4], 0x10U);
+  EXPECT_EQ(reply[5], 0x78U);
+}
+
+TEST(Switch2ControllerTest, AnswersInformationCommands) {
+  switch2::Controller controller {"HEJ7000000042"};
+
+  const auto firmware = transact(controller, request(0x10, 0x01));
+  ASSERT_EQ(firmware.size(), 20U);
+  EXPECT_EQ(firmware[8 + 3], 0x02U) << "controller type: Pro";
+
+  const auto voltage = transact(controller, request(0x0B, 0x03));
+  ASSERT_EQ(voltage.size(), 12U);
+  EXPECT_EQ(voltage[8] | (voltage[9] << 8U), 4200);
+
+  EXPECT_EQ(transact(controller, request(0x07, 0x01)).size(), 9U);
+  EXPECT_EQ(transact(controller, request(0x11, 0x01)).size(), 12U);
+}
+
+TEST(Switch2ControllerTest, SnapshotsReportsWithoutAdvancing) {
+  switch2::Controller controller {"HEJ7000000042"};
+  lvh::GamepadState state;
+  state.buttons.set(lvh::GamepadButton::paddle2);
+
+  const auto pro = controller.report_snapshot(0x09, state);
+  const auto unified = controller.report_snapshot(0x05, state);
+  ASSERT_TRUE(pro && unified);
+  EXPECT_EQ((*pro)[5], 0x08U);
+  EXPECT_EQ((*unified)[8], 0x02U);
+  EXPECT_FALSE(controller.report_snapshot(0x30, state).has_value());
+  EXPECT_EQ(controller.next_report(state, 0)[1], 1U);
 }

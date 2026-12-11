@@ -5,7 +5,9 @@
 
 // standard includes
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 #include <string_view>
 
@@ -112,6 +114,60 @@ namespace lvh::detail::switch2 {
       return bytes;
     }
 
+    constexpr std::size_t header_size = 8;
+    constexpr std::uint8_t reply_direction = 0x01;
+    constexpr std::size_t flash_block_size = 0x40;
+    constexpr std::size_t max_flash_read = 0x50;
+    constexpr std::uint32_t flash_address_mask = 0x1FFFFF;
+    constexpr std::uint8_t command_flash = 0x02;
+    constexpr std::uint8_t command_init = 0x03;
+    constexpr std::uint8_t command_unknown_07 = 0x07;
+    constexpr std::uint8_t command_player_leds = 0x09;
+    constexpr std::uint8_t command_battery = 0x0B;
+    constexpr std::uint8_t command_features = 0x0C;
+    constexpr std::uint8_t command_firmware_info = 0x10;
+    constexpr std::uint8_t command_unknown_11 = 0x11;
+
+    std::uint32_t read_u32(std::span<const std::uint8_t> bytes, std::size_t offset) {
+      if (bytes.size() < offset + 4U) {
+        return 0;
+      }
+      return bytes[offset] | (bytes[offset + 1U] << 8U) | (bytes[offset + 2U] << 16U) |
+             (static_cast<std::uint32_t>(bytes[offset + 3U]) << 24U);
+    }
+
+    // Factory data at 0x13000: serial at +2, VID/PID at +0x12, body/button/highlight/grip colours at +0x19.
+    std::vector<std::uint8_t> factory_identity_block(std::string_view serial) {
+      std::vector<std::uint8_t> block(flash_block_size, 0xFF);
+      std::fill_n(block.begin(), 0x12, std::uint8_t {0});
+      block[0] = 0x01;
+      std::memcpy(&block[2], serial.data(), std::min<std::size_t>(serial.size(), 14U));
+      put_u16(block, 0x12, vendor_id);
+      put_u16(block, 0x14, pro_product_id);
+      block[0x16] = 0x01;
+      block[0x17] = 0x06;
+      block[0x18] = 0x01;
+      constexpr std::array<std::uint8_t, 12> colours {0x23, 0x23, 0x23, 0xA0, 0xA0, 0xA0, 0xE6, 0xE6, 0xE6, 0x32, 0x32, 0x32};
+      std::ranges::copy(colours, block.begin() + 0x19);
+      return block;
+    }
+
+    // Stick calibration at +0x28 of 0x13080 and 0x130C0: neutral 2048 and 2047 both ways on X and Y, as SDL and
+    // hid-switch2 unpack it.
+    std::vector<std::uint8_t> factory_stick_block() {
+      std::vector<std::uint8_t> block(flash_block_size, 0xFF);
+      constexpr std::array<std::uint8_t, 9> calibration {0x00, 0x08, 0x80, 0xFF, 0xF7, 0x7F, 0xFF, 0xF7, 0x7F};
+      std::ranges::copy(calibration, block.begin() + 0x28);
+      return block;
+    }
+
+    // Gyro (0x13040, floats at +4/+8/+12) and accelerometer (0x13100, floats at +12/+16/+20) biases of zero.
+    std::vector<std::uint8_t> zero_bias_block(std::size_t zeros) {
+      std::vector<std::uint8_t> block(flash_block_size, 0xFF);
+      std::fill_n(block.begin(), zeros, std::uint8_t {0});
+      return block;
+    }
+
   }  // namespace
 
   const std::vector<std::uint8_t> &pro_report_descriptor() {
@@ -203,6 +259,246 @@ namespace lvh::detail::switch2 {
       rumble.low_frequency = std::max(rumble.low_frequency, decode_amplitude(low));
     }
     return rumble;
+  }
+
+  Controller::Controller(std::string_view serial) {
+    write_flash(0x13000, factory_identity_block(serial));
+    write_flash(0x13040, zero_bias_block(0x10));
+    write_flash(0x13080, factory_stick_block());
+    write_flash(0x130C0, factory_stick_block());
+    write_flash(0x13100, zero_bias_block(0x18));
+  }
+
+  void Controller::reset() {
+    partial_.clear();
+    replies_.clear();
+    reporting_ = false;
+    report_id_ = pro_report_id;
+    selected_report_id_.reset();
+    feature_mask_ = 0;
+    features_ = 0;
+  }
+
+  std::vector<CommandEvent> Controller::receive(std::span<const std::uint8_t> data) {
+    std::vector<CommandEvent> events;
+    partial_.insert(partial_.end(), data.begin(), data.end());
+    while (partial_.size() >= header_size && partial_.size() >= header_size + partial_[5]) {
+      const auto length = header_size + partial_[5];
+      const std::vector<std::uint8_t> request(partial_.begin(), partial_.begin() + static_cast<std::ptrdiff_t>(length));
+      partial_.erase(partial_.begin(), partial_.begin() + static_cast<std::ptrdiff_t>(length));
+      if (auto event = handle(request); event.has_value()) {
+        events.push_back(*event);
+      }
+    }
+    return events;
+  }
+
+  std::optional<std::vector<std::uint8_t>> Controller::next_reply(std::size_t capacity) {
+    if (replies_.empty() || capacity == 0U) {
+      return std::nullopt;
+    }
+    auto &front = replies_.front();
+    const auto size = std::min(capacity, front.size());
+    std::vector<std::uint8_t> chunk(front.begin(), front.begin() + static_cast<std::ptrdiff_t>(size));
+    if (size == front.size()) {
+      replies_.pop_front();
+    } else {
+      front.erase(front.begin(), front.begin() + static_cast<std::ptrdiff_t>(size));
+    }
+    return chunk;
+  }
+
+  bool Controller::reporting() const {
+    return reporting_;
+  }
+
+  std::uint8_t Controller::report_id() const {
+    return report_id_;
+  }
+
+  std::uint32_t Controller::features() const {
+    return features_;
+  }
+
+  std::vector<std::uint8_t> Controller::next_report(const GamepadState &state, std::uint32_t timestamp_us) {
+    ++counter_;
+    const ReportContext context {.counter = counter_, .timestamp_us = timestamp_us, .features = features_};
+    return report_id_ == unified_report_id ? pack_unified_report(state, context) : pack_pro_report(state, context);
+  }
+
+  std::optional<std::vector<std::uint8_t>> Controller::report_snapshot(std::uint8_t report_id, const GamepadState &state) const {
+    const ReportContext context {.counter = counter_, .timestamp_us = 0, .features = features_ & ~feature_imu};
+    if (report_id == unified_report_id) {
+      return pack_unified_report(state, context);
+    }
+    if (report_id == pro_report_id) {
+      return pack_pro_report(state, context);
+    }
+    return std::nullopt;
+  }
+
+  void Controller::reply(std::span<const std::uint8_t> request, std::span<const std::uint8_t> data) {
+    // USB transport acknowledges with 0x00 0xF8, Bluetooth with 0x10 0x78.
+    const bool bluetooth = request[2] != 0U;
+    std::vector<std::uint8_t> response {
+      request[0],
+      reply_direction,
+      request[2],
+      request[3],
+      static_cast<std::uint8_t>(bluetooth ? 0x10 : 0x00),
+      static_cast<std::uint8_t>(bluetooth ? 0x78 : 0xF8),
+      0x00,
+      0x00,
+    };
+    response.insert(response.end(), data.begin(), data.end());
+    replies_.push_back(std::move(response));
+  }
+
+  std::vector<std::uint8_t> Controller::read_flash(std::uint32_t address, std::size_t length) const {
+    std::vector<std::uint8_t> bytes(length, 0xFF);
+    for (std::size_t index = 0; index < length; ++index) {
+      if (const auto it = flash_.find((address + index) & flash_address_mask); it != flash_.end()) {
+        bytes[index] = it->second;
+      }
+    }
+    return bytes;
+  }
+
+  void Controller::write_flash(std::uint32_t address, std::span<const std::uint8_t> data) {
+    for (std::size_t index = 0; index < data.size(); ++index) {
+      flash_[(address + index) & flash_address_mask] = data[index];
+    }
+  }
+
+  std::optional<CommandEvent> Controller::handle(std::span<const std::uint8_t> request) {
+    const auto command = request[0];
+    const auto subcommand = request[3];
+    const auto data = request.subspan(header_size);
+    const auto argument = read_u32(data, 0);
+
+    switch (command) {
+      case command_flash:
+        if (subcommand == 0x01 || subcommand == 0x04) {
+          // 0x01 reads a 0x40-byte block (SDL); 0x04 reads data[0] bytes up to 0x50 (hid-switch2).
+          const auto address = read_u32(data, 4);
+          const auto size = subcommand == 0x01 ? flash_block_size : std::min<std::size_t>(data.empty() ? 0 : data[0], max_flash_read);
+          std::vector<std::uint8_t> payload(8, 0);
+          payload[0] = static_cast<std::uint8_t>(size);
+          put_u32(payload, 4, address);
+          const auto bytes = read_flash(address, size);
+          payload.insert(payload.end(), bytes.begin(), bytes.end());
+          reply(request, payload);
+          return std::nullopt;
+        }
+        if ((subcommand == 0x02 || subcommand == 0x05) && data.size() >= 8U) {
+          const auto address = read_u32(data, 4);
+          write_flash(address, data.subspan(8));
+          std::vector<std::uint8_t> payload(8, 0);
+          payload[0] = static_cast<std::uint8_t>(data.size() - 8U);
+          put_u32(payload, 4, address);
+          reply(request, payload);
+          return std::nullopt;
+        }
+        break;
+      case command_init:
+        if (subcommand == 0x0A) {
+          selected_report_id_ = data.empty() ? pro_report_id : data[0];
+          reply(request, {});
+          return std::nullopt;
+        }
+        if (subcommand == 0x0D) {
+          // A selection applies to the next start; a start without one (hid-switch2) gets the default layout.
+          report_id_ = selected_report_id_ == unified_report_id ? unified_report_id : pro_report_id;
+          selected_report_id_.reset();
+          reporting_ = true;
+          constexpr std::array<std::uint8_t, 4> started {0x01, 0x00, 0x00, 0x00};
+          reply(request, started);
+          return std::nullopt;
+        }
+        break;
+      case command_player_leds:
+        if (subcommand >= 0x01 && subcommand <= 0x08) {
+          std::uint8_t pattern = 0;
+          if (subcommand <= 0x04) {
+            pattern = static_cast<std::uint8_t>(1U << (subcommand - 1U));
+          } else if (subcommand == 0x05) {
+            pattern = 0x0F;
+          } else if (subcommand >= 0x07) {
+            pattern = data.empty() ? 0 : static_cast<std::uint8_t>(data[0] & 0x0FU);
+          }
+          reply(request, {});
+          return CommandEvent {
+            .kind = CommandEvent::Kind::player_leds,
+            .command = command,
+            .subcommand = subcommand,
+            .length = data.size(),
+            .player_leds = pattern,
+          };
+        }
+        break;
+      case command_battery:
+        if (subcommand == 0x03) {
+          std::vector<std::uint8_t> payload(4, 0);
+          put_u16(payload, 0, full_battery_mv);
+          reply(request, payload);
+          return std::nullopt;
+        }
+        break;
+      case command_features:
+        if (subcommand >= 0x01 && subcommand <= 0x06) {
+          if (subcommand == 0x02) {
+            feature_mask_ = argument;
+          } else if (subcommand == 0x03) {
+            feature_mask_ &= ~argument;
+          } else if (subcommand == 0x04) {
+            // SDL sends the whole set here (0x27, then 0x23 or 0x27 for its sensor switch).
+            features_ = argument & feature_mask_;
+          } else if (subcommand == 0x05) {
+            features_ &= ~argument;
+          }
+          constexpr std::array<std::uint8_t, 4> none {};
+          reply(request, none);
+          return std::nullopt;
+        }
+        break;
+      case command_firmware_info:
+        if (subcommand == 0x01) {
+          // Firmware 1.0.14, controller type 2 (Pro), no DSP version.
+          constexpr std::array<std::uint8_t, 12> info {0x01, 0x00, 0x0E, 0x02, 0x0C, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF};
+          reply(request, info);
+          return std::nullopt;
+        }
+        break;
+      case command_unknown_07:
+        if (subcommand == 0x01) {
+          constexpr std::array<std::uint8_t, 1> zero {};
+          reply(request, zero);
+          return std::nullopt;
+        }
+        break;
+      case command_unknown_11:
+        if (subcommand == 0x01) {
+          constexpr std::array<std::uint8_t, 4> one {0x01, 0x00, 0x00, 0x00};
+          reply(request, one);
+          return std::nullopt;
+        }
+        break;
+      default:
+        break;
+    }
+
+    // Commands SDL 3.4 and hid-switch2 send whose effects are not emulated: acknowledged without data.
+    constexpr std::array<std::array<std::uint8_t, 2>, 4> known_without_data {{
+      {0x01, 0x01},  // Enable rumble.
+      {0x01, 0x0C},  // Unknown, part of SDL's init.
+      {0x08, 0x02},  // Enable charging grip buttons.
+      {0x0A, 0x08},  // Vibration data.
+    }};
+    reply(request, {});
+    if (std::ranges::find(known_without_data, std::array {command, subcommand}) != known_without_data.end()) {
+      return std::nullopt;
+    }
+    return CommandEvent {.kind = CommandEvent::Kind::unhandled, .command = command, .subcommand = subcommand, .length = data.size()};
   }
 
 }  // namespace lvh::detail::switch2
